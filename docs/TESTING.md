@@ -80,11 +80,13 @@
 - `revoke` – токен больше не принимается;
 - `fail` – лимит с `Retry-After`, обрыв до или после исполнения запроса, любая ошибка или ответ;
 - `restrictedMethods` – методы, закрытые в Enterprise;
+- `images`, `avatars`, `extras` – картинки, аватары и поля сообщений, которых нет в эмуляторе;
 - RTM: `rtm.connect`, `hello`, `ping`, новые сообщения, `dropSockets`. Демон им пока не пользуется.
 
 ## Руками
 
-- `npm run fake-slack` – поддельный Slack. Печатает ссылки на канал и тред и команды, которыми
+- `npm run fake-slack` – поддельный Slack. В канале – сообщения всех видов (`dev/FakeMessages.ts`).
+  Печатает ссылки на канал и тред и команды, которыми
   включаются сбои: `say`, `revoke`, `limit`, `drop`, `restrict`. Порт 4310, другой –
   `FAKE_SLACK_PORT`.
 - `npm run fake -- <команда>` – `tslack` против него, данные в `.home/fake`.
