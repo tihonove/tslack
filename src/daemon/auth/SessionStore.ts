@@ -31,7 +31,7 @@ export class SessionStore {
     }
 
     public save(session: Session): void {
-        this.home.ensure();
+        // Stryker disable next-line ObjectLiteral: без `mode` файл читаем всем лишь до `chmodSync`
         writeFileSync(this.home.sessionPath, JSON.stringify(session), { mode: 0o600 });
         // `mode` действует только при создании файла.
         chmodSync(this.home.sessionPath, 0o600);

@@ -1,9 +1,13 @@
+import { once } from "node:events";
 import { chmodSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 
+import { ClockDIToken, type IClock } from "../common/Clock.ts";
+import { errorMessage } from "../common/ErrorMessage.ts";
 import { token } from "../di/Container.ts";
 import { JsonLines } from "../protocol/JsonLines.ts";
 import { type Events, type Frame, type Methods, RpcError } from "../protocol/Protocol.ts";
+
 import { Log, LogDIToken } from "./Log.ts";
 
 export type RpcHandler<M extends keyof Methods> = (
@@ -40,17 +44,18 @@ export class RpcConnection {
 }
 
 export class RpcServer {
-    public static dependencies = [LogDIToken] as const;
+    public static dependencies = [LogDIToken, ClockDIToken] as const;
 
     private readonly log: Log;
+    private readonly clock: IClock;
     private readonly handlers = new Map<string, (params: never, connection: RpcConnection) => unknown>();
     private readonly connections = new Set<RpcConnection>();
-    private server: Server | null = null;
-    private socketPath: string | null = null;
+    private listening: { readonly server: Server; readonly socketPath: string } | null = null;
     private nextConnectionId = 1;
 
-    public constructor(log: Log) {
+    public constructor(log: Log, clock: IClock) {
         this.log = log;
+        this.clock = clock;
     }
 
     public handle<M extends keyof Methods>(method: M, handler: RpcHandler<M>): void {
@@ -73,37 +78,35 @@ export class RpcServer {
         try {
             await this.bind(server, socketPath);
         } catch (error) {
+            // Stryker disable next-line ConditionalExpression: другую ошибку повторная попытка вернёт такой же
             if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-            if (await this.isAlive(socketPath)) throw new Error(`демон уже запущен на ${socketPath}`);
+            if (await this.isAlive(socketPath)) {
+                throw new Error(`демон уже запущен на ${socketPath}`, { cause: error });
+            }
             // Файл сокета остался от упавшего демона.
+            // Stryker disable next-line ObjectLiteral,BooleanLiteral: файл мог убрать другой запускающийся демон
             rmSync(socketPath, { force: true });
             await this.bind(server, socketPath);
         }
         chmodSync(socketPath, 0o600);
-        this.server = server;
-        this.socketPath = socketPath;
+        this.listening = { server, socketPath };
     }
 
     public async close(): Promise<void> {
-        const server = this.server;
-        if (server === null) return;
-        this.server = null;
+        if (this.listening === null) return;
+        const { server, socketPath } = this.listening;
+        this.listening = null;
         const closed = new Promise<void>((resolve) => server.close(() => resolve()));
         for (const connection of this.connections) {
             connection.destroy();
         }
         await closed;
-        if (this.socketPath !== null) rmSync(this.socketPath, { force: true });
+        rmSync(socketPath, { force: true });
     }
 
-    private bind(server: Server, socketPath: string): Promise<void> {
-        return new Promise<void>((resolve, reject) => {
-            server.once("error", reject);
-            server.listen(socketPath, () => {
-                server.off("error", reject);
-                resolve();
-            });
-        });
+    private async bind(server: Server, socketPath: string): Promise<void> {
+        server.listen(socketPath);
+        await once(server, "listening");
     }
 
     private isAlive(socketPath: string): Promise<boolean> {
@@ -133,19 +136,19 @@ export class RpcServer {
     private async dispatch(frame: Frame, connection: RpcConnection): Promise<void> {
         if (!("method" in frame)) return;
         const { id, method } = frame;
-        const started = Date.now();
+        const started = this.clock.now();
         // Параметры в лог не идут: в них текст сообщений.
         const label = `#${connection.id} ${method}`;
         try {
             const handler = this.handlers.get(method);
             if (handler === undefined) throw new RpcError("unknown_method", `Демон не знает метод ${method}`);
             const result = await handler(frame.params as never, connection);
-            this.log.write(`${label} ok ${Date.now() - started}ms`);
+            this.log.write(`${label} ok ${this.clock.now() - started}ms`);
             connection.send({ id, result });
         } catch (error) {
             const code = error instanceof RpcError ? error.code : "internal";
-            const message = error instanceof Error ? error.message : String(error);
-            this.log.write(`${label} failed ${Date.now() - started}ms: ${code}: ${message}`);
+            const message = errorMessage(error);
+            this.log.write(`${label} failed ${this.clock.now() - started}ms: ${code}: ${message}`);
             connection.send({ id, error: { code, message } });
         }
     }

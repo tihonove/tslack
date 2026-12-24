@@ -1,3 +1,4 @@
+import { type ITerminal, TerminalDIToken } from "../common/Terminal.ts";
 import { token } from "../di/Container.ts";
 import { RpcError } from "../protocol/Protocol.ts";
 
@@ -8,11 +9,17 @@ export interface SelectOption<T> {
 
 /** Выбор одного варианта прямо в потоке терминала, без перехода на весь экран. */
 export class InlineSelect {
-    public static dependencies = [] as const;
+    public static dependencies = [TerminalDIToken] as const;
+
+    private readonly terminal: ITerminal;
+
+    public constructor(terminal: ITerminal) {
+        this.terminal = terminal;
+    }
 
     /** `null` – пользователь отказался (Esc, q, Ctrl+C) или выбирать не из чего. */
     public async choose<T>(title: string, options: readonly SelectOption<T>[]): Promise<T | null> {
-        const { stdin, stdout } = process;
+        const { stdin, stdout } = this.terminal;
         if (options.length === 0) return null;
         if (!stdin.isTTY || !stdout.isTTY) {
             throw new RpcError("no_terminal", `«${title}»: для выбора нужен терминал`);
@@ -35,8 +42,14 @@ export class InlineSelect {
             const chosen = await new Promise<number | null>((resolve) => {
                 const onData = (data: Buffer): void => {
                     const key = data.toString("utf8");
-                    if (key === "\r" || key === "\n") return finish(cursor);
-                    if (key === "\x1b" || key === "\x03" || key === "q") return finish(null);
+                    if (key === "\r" || key === "\n") {
+                        finish(cursor);
+                        return;
+                    }
+                    if (key === "\x1b" || key === "\x03" || key === "q") {
+                        finish(null);
+                        return;
+                    }
                     if (key === "\x1b[A" || key === "k") cursor = (cursor + options.length - 1) % options.length;
                     if (key === "\x1b[B" || key === "j") cursor = (cursor + 1) % options.length;
                     draw(false);
@@ -49,7 +62,7 @@ export class InlineSelect {
             });
             // Меню сворачивается в одну строку с ответом.
             stdout.write(`\x1b[${options.length + 1}A\x1b[J`);
-            const option = chosen === null ? undefined : options[chosen];
+            const option = options[chosen ?? -1];
             stdout.write(`\x1b[1m${title}:\x1b[0m ${option?.title ?? "отменено"}\n`);
             return option?.value ?? null;
         } finally {

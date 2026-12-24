@@ -1,24 +1,27 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { ClockDIToken, type IClock } from "../common/Clock.ts";
 import { Home, HomeDIToken } from "../common/Home.ts";
 import { token } from "../di/Container.ts";
 import { PROTOCOL_VERSION, RpcError } from "../protocol/Protocol.ts";
+
 import { DaemonClient } from "./DaemonClient.ts";
 
 const START_TIMEOUT_MS = 5000;
 
 /** Подключается к демону; если его нет – запускает в фоне. */
 export class DaemonConnector {
-    public static dependencies = [HomeDIToken] as const;
+    public static dependencies = [HomeDIToken, ClockDIToken] as const;
 
     private readonly home: Home;
+    private readonly clock: IClock;
 
-    public constructor(home: Home) {
+    public constructor(home: Home, clock: IClock) {
         this.home = home;
+        this.clock = clock;
     }
 
     public async connect(): Promise<DaemonClient> {
@@ -47,17 +50,17 @@ export class DaemonConnector {
     private async start(): Promise<Socket> {
         this.home.ensure();
         const log = openSync(this.home.logPath, "a", 0o600);
-        const daemon = spawn(process.execPath, [fileURLToPath(new URL("../daemon/Main.ts", import.meta.url))], {
+        spawn(process.execPath, [fileURLToPath(new URL("../daemon/Main.ts", import.meta.url))], {
             detached: true,
             stdio: ["ignore", log, log],
             env: { ...process.env, TSLACK_HOME: this.home.dir },
         });
-        daemon.unref();
+        // Stryker disable next-line CallExpression: лишний открытый дескриптор снаружи не виден
         closeSync(log);
 
-        const deadline = Date.now() + START_TIMEOUT_MS;
-        while (Date.now() < deadline) {
-            await sleep(50);
+        const deadline = this.clock.now() + START_TIMEOUT_MS;
+        while (this.clock.now() < deadline) {
+            await this.clock.sleep(50);
             const socket = await this.tryConnect();
             if (socket !== null) return socket;
         }

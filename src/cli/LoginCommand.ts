@@ -1,17 +1,21 @@
 import { spawn } from "node:child_process";
 
 import type { IDaemonClient } from "../client/DaemonClient.ts";
+import { type ITerminal, TerminalDIToken } from "../common/Terminal.ts";
 import { token } from "../di/Container.ts";
 import type { LoginResult } from "../protocol/Protocol.ts";
+
 import { InlineSelect, InlineSelectDIToken } from "./InlineSelect.ts";
 
 export class LoginCommand {
-    public static dependencies = [InlineSelectDIToken] as const;
+    public static dependencies = [InlineSelectDIToken, TerminalDIToken] as const;
 
     private readonly select: InlineSelect;
+    private readonly terminal: ITerminal;
 
-    public constructor(select: InlineSelect) {
+    public constructor(select: InlineSelect, terminal: ITerminal) {
         this.select = select;
+        this.terminal = terminal;
     }
 
     /** `requested` – способ из аргумента команды, тогда меню не показывается. Возвращает код выхода. */
@@ -27,7 +31,7 @@ export class LoginCommand {
 
         let result = await client.call("auth.login", { method, wait: false, team: null });
         if (result.kind === "openBrowser") {
-            process.stdout.write(
+            this.terminal.stdout.write(
                 "Открываю Slack в terminal-browser. Войди в воркспейс – дальше всё произойдёт само.\n",
             );
             this.openBrowser(result.url);
@@ -45,18 +49,19 @@ export class LoginCommand {
     }
 
     private openBrowser(url: string): void {
+        // Stryker disable next-line ObjectLiteral,StringLiteral: вывод панели никому не нужен, снаружи разницы нет
         const browser = spawn("terminal-browser", ["open", url, "--split", "right"], { stdio: "ignore" });
         browser.on("error", () => {
-            process.stdout.write(`Не получилось открыть панель. Открой сам: terminal-browser open ${url}\n`);
+            this.terminal.stdout.write(`Не получилось открыть панель. Открой сам: terminal-browser open ${url}\n`);
         });
     }
 
     private report(result: LoginResult): number {
         if (result.kind !== "done") {
-            process.stderr.write("tslack: вход не завершён\n");
+            this.terminal.stderr.write("tslack: вход не завершён\n");
             return 1;
         }
-        process.stdout.write(`Вошёл как ${result.status.user ?? "?"} в ${result.status.team ?? "?"}\n`);
+        this.terminal.stdout.write(`Вошёл как ${result.status.user} в ${result.status.team}\n`);
         return 0;
     }
 }

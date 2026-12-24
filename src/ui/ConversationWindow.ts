@@ -1,30 +1,34 @@
 import { TuiApplication } from "@tuidom/core/dom/tuiApplication";
 import { BodyElement } from "@tuidom/elements/body/bodyElement";
 import { TextLabelElement } from "@tuidom/elements/text/textLabelElement";
-import { NodeTerminalBackend } from "@tuidom/terminal-backend/nodeTerminalBackend";
 
 import type { IDaemonClient } from "../client/DaemonClient.ts";
-import { RpcError } from "../protocol/Protocol.ts";
+import { ClockDIToken, type IClock } from "../common/Clock.ts";
+import { token } from "../di/Container.ts";
+
 import { ConversationModel } from "./ConversationModel.ts";
 import { ConversationView } from "./ConversationView.ts";
+import { type IWindowHost, WindowHostDIToken } from "./WindowHost.ts";
 
 const HINTS = " Tab – лента/ответ · Enter – отправить · r – обновить · q – выход";
 
 /** Окно на весь терминал с одной лентой: канал или тред. */
 export class ConversationWindow {
-    private readonly client: IDaemonClient;
+    public static dependencies = [WindowHostDIToken, ClockDIToken] as const;
 
-    public constructor(client: IDaemonClient) {
-        this.client = client;
+    private readonly host: IWindowHost;
+    private readonly clock: IClock;
+
+    public constructor(host: IWindowHost, clock: IClock) {
+        this.host = host;
+        this.clock = clock;
     }
 
     /** Завершается, когда пользователь закрыл окно. */
-    public async run(target: string, thread: boolean): Promise<void> {
-        if (!process.stdin.isTTY || !process.stdout.isTTY) {
-            throw new RpcError("no_terminal", "Окну нужен терминал");
-        }
-        const model = new ConversationModel(this.client, target, thread);
-        const view = new ConversationView(model, { composer: true });
+    public async run(client: IDaemonClient, target: string, thread: boolean): Promise<void> {
+        const backend = this.host.createBackend();
+        const model = new ConversationModel(client, target, thread);
+        const view = new ConversationView(model, { composer: true }, this.clock);
         const header = new TextLabelElement("");
         const body = new BodyElement();
         body.setMenuBar(header);
@@ -35,7 +39,6 @@ export class ConversationWindow {
             header.setText(` ${model.title}`);
         });
 
-        const backend = new NodeTerminalBackend();
         const app = new TuiApplication(backend);
         app.root = body;
 
@@ -50,6 +53,7 @@ export class ConversationWindow {
             });
             app.run();
             view.list.focus();
+            this.host.onStarted(app);
             void model.load();
         });
 
@@ -57,3 +61,5 @@ export class ConversationWindow {
         model.dispose();
     }
 }
+
+export const ConversationWindowDIToken = token<ConversationWindow>("ConversationWindow");

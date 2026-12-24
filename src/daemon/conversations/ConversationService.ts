@@ -2,6 +2,7 @@ import { token } from "../../di/Container.ts";
 import type { ConversationRef, ConversationSnapshot, Message } from "../../protocol/Protocol.ts";
 import { AuthService, AuthServiceDIToken } from "../auth/AuthService.ts";
 import { type ISlackApi, SlackApiDIToken, type SlackCredentials, type SlackMessage } from "../slack/SlackApi.ts";
+
 import { mentionedUsers, parseTarget, plainText } from "./SlackFormat.ts";
 
 export class ConversationService {
@@ -49,8 +50,9 @@ export class ConversationService {
 
     private async toMessage(credentials: SlackCredentials, raw: SlackMessage): Promise<Message> {
         const source = raw.text ?? "";
-        const mentioned = mentionedUsers(source);
-        const names = await Promise.all(mentioned.map((user) => this.userName(credentials, user)));
+        const names = await Promise.all(
+            mentionedUsers(source).map(async (user) => [user, await this.userName(credentials, user)] as const),
+        );
         const hasAttachments = (raw.files?.length ?? 0) + (raw.attachments?.length ?? 0) > 0;
         return {
             ts: raw.ts ?? "",
@@ -58,10 +60,7 @@ export class ConversationService {
                 raw.user === undefined
                     ? (raw.bot_profile?.name ?? raw.username ?? "бот")
                     : await this.userName(credentials, raw.user),
-            text: [
-                plainText(source, new Map(mentioned.map((user, index) => [user, names[index] ?? user]))),
-                hasAttachments ? "[вложение]" : "",
-            ]
+            text: [plainText(source, new Map(names)), hasAttachments ? "[вложение]" : ""]
                 .filter((part) => part !== "")
                 .join(" "),
             replyCount: raw.reply_count ?? 0,

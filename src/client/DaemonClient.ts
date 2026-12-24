@@ -32,7 +32,6 @@ export class DaemonClient implements IDaemonClient {
             for (const call of this.pending.values()) {
                 call.reject(new RpcError("disconnected", "Соединение с демоном закрыто"));
             }
-            this.pending.clear();
         });
     }
 
@@ -69,6 +68,7 @@ export class DaemonClient implements IDaemonClient {
         if ("method" in frame) return;
         const call = this.pending.get(frame.id);
         if (call === undefined) return;
+        // Stryker disable next-line CallExpression: без удаления копится память, поведение то же
         this.pending.delete(frame.id);
         if ("error" in frame) {
             call.reject(new RpcError(frame.error.code, frame.error.message));

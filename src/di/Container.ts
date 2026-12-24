@@ -32,8 +32,8 @@ export class Container {
     private readonly cache = new Map<Token<unknown>, unknown>();
     private readonly resolving = new Set<Token<unknown>>();
 
-    public bind<T, Deps extends readonly Token<unknown>[]>(tok: Token<T>, ctor: Injectable<T, Deps>): this;
-    public bind<T>(tok: Token<T>, factory: () => T): this;
+    public bind<T, Deps extends readonly Token<unknown>[]>(tok: Token<T>, ctor: Injectable<NoInfer<T>, Deps>): this;
+    public bind<T>(tok: Token<T>, factory: () => NoInfer<T>): this;
     public bind(tok: Token<unknown>, ctorOrFactory: InjectableClass | (() => unknown)): this {
         if ("dependencies" in ctorOrFactory) {
             const ctor = ctorOrFactory;

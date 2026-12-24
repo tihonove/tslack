@@ -1,5 +1,6 @@
-import { ErrorCode, LogLevel, WebClient } from "@slack/web-api";
+import { LogLevel, SlackError, WebAPIPlatformError, WebClient } from "@slack/web-api";
 
+import { ClockDIToken, type IClock } from "../../common/Clock.ts";
 import { token } from "../../di/Container.ts";
 import { RpcError } from "../../protocol/Protocol.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "../DaemonConfig.ts";
@@ -48,15 +49,17 @@ const AUTH_ERRORS = new Set(["invalid_auth", "not_authed", "token_revoked", "tok
 const HISTORY_LIMIT = 100;
 
 export class SlackWebApi implements ISlackApi {
-    public static dependencies = [DaemonConfigDIToken, LogDIToken] as const;
+    public static dependencies = [DaemonConfigDIToken, LogDIToken, ClockDIToken] as const;
 
     private readonly config: DaemonConfig;
     private readonly log: Log;
+    private readonly clock: IClock;
     private cached: { readonly token: string; readonly client: WebClient } | null = null;
 
-    public constructor(config: DaemonConfig, log: Log) {
+    public constructor(config: DaemonConfig, log: Log, clock: IClock) {
         this.config = config;
         this.log = log;
+        this.clock = clock;
     }
 
     public async authTest(credentials: SlackCredentials): Promise<SlackIdentity> {
@@ -88,7 +91,7 @@ export class SlackWebApi implements ISlackApi {
             this.client(credentials).chat.postMessage({
                 channel,
                 text,
-                ...(threadTs === null ? {} : { thread_ts: threadTs }),
+                thread_ts: threadTs ?? undefined,
             }),
         );
         return { ...response.message, ts: response.ts ?? "" };
@@ -97,7 +100,8 @@ export class SlackWebApi implements ISlackApi {
     public async userName(credentials: SlackCredentials, user: string): Promise<string> {
         const response = await this.call("users.info", () => this.client(credentials).users.info({ user }));
         const profile = response.user?.profile;
-        return profile?.display_name || profile?.real_name || response.user?.name || user;
+        // Незаполненное имя Slack отдаёт пустой строкой.
+        return [profile?.display_name, profile?.real_name, response.user?.name].find((name) => Boolean(name)) ?? user;
     }
 
     public async channelName(credentials: SlackCredentials, channel: string): Promise<string> {
@@ -105,7 +109,7 @@ export class SlackWebApi implements ISlackApi {
             this.client(credentials).conversations.info({ channel }),
         );
         // В типах библиотеки у личного канала нет поля `user`.
-        const info = response.channel as { name?: string; is_im?: boolean; user?: string } | undefined;
+        const info: { name?: string; is_im?: boolean; user?: string } | undefined = response.channel;
         if (info?.is_im && info.user !== undefined) return `@${await this.userName(credentials, info.user)}`;
         return `#${info?.name ?? channel}`;
     }
@@ -113,7 +117,7 @@ export class SlackWebApi implements ISlackApi {
     private client(credentials: SlackCredentials): WebClient {
         if (this.cached?.token !== credentials.token) {
             const client = new WebClient(credentials.token, {
-                ...(this.config.slackApiUrl === null ? {} : { slackApiUrl: this.config.slackApiUrl }),
+                slackApiUrl: this.config.slackApiUrl,
                 headers: {
                     ...(credentials.cookie === null ? {} : { Cookie: `d=${credentials.cookie}` }),
                     ...(credentials.userAgent === null ? {} : { "User-Agent": credentials.userAgent }),
@@ -128,19 +132,17 @@ export class SlackWebApi implements ISlackApi {
 
     /** Наружу уходит только код ошибки: в исходной ошибке лежат заголовки запроса. */
     private async call<T>(method: string, request: () => Promise<T>): Promise<T> {
-        const started = Date.now();
+        const started = this.clock.now();
         try {
             const response = await request();
-            this.log.write(`slack ${method} ok ${Date.now() - started}ms`);
+            this.log.write(`slack ${method} ok ${this.clock.now() - started}ms`);
             return response;
         } catch (error) {
-            const coded = error as { code?: string; data?: { error?: string } };
-            const slackError = coded.code === ErrorCode.PlatformError ? (coded.data?.error ?? "unknown_error") : null;
-            this.log.write(
-                `slack ${method} failed ${Date.now() - started}ms: ${slackError ?? coded.code ?? "unknown"}`,
-            );
+            const slackError = error instanceof WebAPIPlatformError ? error.data.error : null;
+            const code = slackError ?? (error instanceof SlackError ? error.code : "unknown");
+            this.log.write(`slack ${method} failed ${this.clock.now() - started}ms: ${code}`);
             if (slackError === null) {
-                throw new RpcError("slack_unreachable", `Slack недоступен (${coded.code ?? "unknown"})`);
+                throw new RpcError("slack_unreachable", `Slack недоступен (${code})`);
             }
             throw AUTH_ERRORS.has(slackError)
                 ? new RpcError("auth_expired", "Сессия Slack недействительна. Выполни tslack login")

@@ -4,11 +4,14 @@
  */
 export const PROTOCOL_VERSION = 1;
 
-export interface AuthStatus {
-    readonly state: "signedOut" | "signedIn" | "expired";
-    readonly team: string | null;
-    readonly user: string | null;
+export interface SignedInStatus {
+    /** `expired` – Slack перестал принимать токен. */
+    readonly state: "signedIn" | "expired";
+    readonly team: string;
+    readonly user: string;
 }
+
+export type AuthStatus = SignedInStatus | { readonly state: "signedOut"; readonly team: null; readonly user: null };
 
 export interface LoginMethod {
     readonly id: string;
@@ -21,7 +24,7 @@ export interface TeamChoice {
 }
 
 export type LoginResult =
-    | { readonly kind: "done"; readonly status: AuthStatus }
+    | { readonly kind: "done"; readonly status: SignedInStatus }
     | { readonly kind: "openBrowser"; readonly url: string }
     | { readonly kind: "chooseTeam"; readonly teams: readonly TeamChoice[] };
 

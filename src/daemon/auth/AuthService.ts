@@ -1,10 +1,16 @@
-import { setTimeout as sleep } from "node:timers/promises";
-
+import { ClockDIToken, type IClock } from "../../common/Clock.ts";
 import { token } from "../../di/Container.ts";
-import { type AuthStatus, type LoginMethod, type LoginResult, RpcError } from "../../protocol/Protocol.ts";
+import {
+    type AuthStatus,
+    type LoginMethod,
+    type LoginResult,
+    RpcError,
+    type SignedInStatus,
+} from "../../protocol/Protocol.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "../DaemonConfig.ts";
 import { Log, LogDIToken } from "../Log.ts";
 import { type ISlackApi, SlackApiDIToken, type SlackCredentials } from "../slack/SlackApi.ts";
+
 import { BrowserSessionDIToken, type IBrowserSession } from "./BrowserSession.ts";
 import { type Session, SessionStore, SessionStoreDIToken } from "./SessionStore.ts";
 
@@ -18,6 +24,7 @@ export class AuthService {
         BrowserSessionDIToken,
         DaemonConfigDIToken,
         LogDIToken,
+        ClockDIToken,
     ] as const;
 
     private readonly store: SessionStore;
@@ -25,6 +32,7 @@ export class AuthService {
     private readonly browser: IBrowserSession;
     private readonly config: DaemonConfig;
     private readonly log: Log;
+    private readonly clock: IClock;
     private session: Session | null;
     private readonly listeners = new Set<(status: AuthStatus) => void>();
 
@@ -34,20 +42,20 @@ export class AuthService {
         browser: IBrowserSession,
         config: DaemonConfig,
         log: Log,
+        clock: IClock,
     ) {
         this.store = store;
         this.slack = slack;
         this.browser = browser;
         this.config = config;
         this.log = log;
+        this.clock = clock;
         this.session = store.load();
         this.logStatus();
     }
 
     public get status(): AuthStatus {
-        if (this.session === null) return { state: "signedOut", team: null, user: null };
-        const { team, user, expired } = this.session;
-        return { state: expired ? "expired" : "signedIn", team, user };
+        return this.session === null ? { state: "signedOut", team: null, user: null } : signedInStatus(this.session);
     }
 
     public get methods(): readonly LoginMethod[] {
@@ -72,32 +80,32 @@ export class AuthService {
         }
         if (method !== "browser") throw new RpcError("unknown_login_method", `Нет способа входа ${method}`);
 
-        const deadline = Date.now() + BROWSER_WAIT_MS;
+        const deadline = this.clock.now() + BROWSER_WAIT_MS;
         let rejected: string | null = null;
         for (;;) {
             const data = await this.browser.read();
-            const chosen = data?.teams.length === 1 ? data.teams[0] : data?.teams.find(({ id }) => id === team);
-            if (data !== null && chosen === undefined) {
-                return { kind: "chooseTeam", teams: data.teams.map(({ id, name }) => ({ id, name })) };
-            }
-            if (data !== null && chosen !== undefined && `${chosen.token} ${data.cookie}` !== rejected) {
-                try {
-                    return await this.complete({
-                        token: chosen.token,
-                        cookie: data.cookie,
-                        userAgent: data.userAgent,
-                    });
-                } catch (error) {
-                    if (!(error instanceof RpcError) || error.code !== "auth_expired") throw error;
-                    // В браузере осталась старая сессия: ждём новую и не дёргаем Slack тем же токеном.
-                    rejected = `${chosen.token} ${data.cookie}`;
+            if (data !== null) {
+                const { teams, cookie, userAgent } = data;
+                const chosen = teams.length === 1 ? teams[0] : teams.find(({ id }) => id === team);
+                if (chosen === undefined) {
+                    return { kind: "chooseTeam", teams: teams.map(({ id, name }) => ({ id, name })) };
+                }
+                const session = `${chosen.token} ${cookie}`;
+                if (session !== rejected) {
+                    try {
+                        return await this.complete({ token: chosen.token, cookie, userAgent });
+                    } catch (error) {
+                        if (!(error instanceof RpcError) || error.code !== "auth_expired") throw error;
+                        // В браузере осталась старая сессия: ждём новую и не дёргаем Slack тем же токеном.
+                        rejected = session;
+                    }
                 }
             }
             if (!wait) return { kind: "openBrowser", url: this.config.slackWebUrl };
-            if (cancelled() || Date.now() >= deadline) {
+            if (cancelled() || this.clock.now() >= deadline) {
                 throw new RpcError("login_timeout", "Не дождался входа в Slack в браузере");
             }
-            await sleep(BROWSER_POLL_MS);
+            await this.clock.sleep(BROWSER_POLL_MS);
         }
     }
 
@@ -117,8 +125,9 @@ export class AuthService {
             return await request(session.credentials);
         } catch (error) {
             if (error instanceof RpcError && error.code === "auth_expired" && this.session === session) {
-                this.store.save({ ...session, expired: true });
-                this.setSession({ ...session, expired: true });
+                const expired = { ...session, expired: true };
+                this.store.save(expired);
+                this.setSession(expired);
             }
             throw error;
         }
@@ -129,7 +138,7 @@ export class AuthService {
         const session: Session = { credentials, team: identity.team, user: identity.user, expired: false };
         this.store.save(session);
         this.setSession(session);
-        return { kind: "done", status: this.status };
+        return { kind: "done", status: signedInStatus(session) };
     }
 
     private setSession(session: Session | null): void {
@@ -141,9 +150,15 @@ export class AuthService {
     }
 
     private logStatus(): void {
-        const { state, team, user } = this.status;
-        this.log.write(`auth: ${state}${team === null ? "" : ` (${user ?? "?"} in ${team})`}`);
+        const { status } = this;
+        this.log.write(
+            `auth: ${status.state}${status.state === "signedOut" ? "" : ` (${status.user} in ${status.team})`}`,
+        );
     }
+}
+
+function signedInStatus({ team, user, expired }: Session): SignedInStatus {
+    return { state: expired ? "expired" : "signedIn", team, user };
 }
 
 export const AuthServiceDIToken = token<AuthService>("AuthService");

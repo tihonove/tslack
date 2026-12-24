@@ -12,8 +12,10 @@ export function parseTarget(target: string, thread: boolean): ConversationRef {
         // https://team.slack.com/archives/C123/p1700000000000100?thread_ts=1700000000.000050
         if (parts[0] === "archives") {
             channel = parts[1];
-            const packed = /^p(\d+)(\d{6})$/.exec(parts[2] ?? "");
-            ts = url.searchParams.get("thread_ts") ?? (packed === null ? null : `${packed[1]}.${packed[2]}`);
+            const packed = /^p\d{7,}$/.exec(String(parts[2]))?.[0];
+            ts =
+                url.searchParams.get("thread_ts") ??
+                (packed === undefined ? null : `${packed.slice(1, -6)}.${packed.slice(-6)}`);
         }
         // https://app.slack.com/client/T123/C123/thread/C123-1700000000.000100
         if (parts[0] === "client") {
@@ -23,21 +25,20 @@ export function parseTarget(target: string, thread: boolean): ConversationRef {
     } else {
         channel = target;
     }
-    if (channel === undefined || !CHANNEL_ID.test(channel)) {
+    const id = CHANNEL_ID.exec(String(channel))?.[0];
+    if (id === undefined) {
         throw new RpcError("bad_target", `Не понял адрес «${target}»: нужна ссылка Slack или id канала`);
     }
-    if (!thread) return { channel, threadTs: null };
+    if (!thread) return { channel: id, threadTs: null };
     if (ts === null) throw new RpcError("bad_target", "Для треда нужна ссылка на сообщение");
-    return { channel, threadTs: ts };
+    return { channel: id, threadTs: ts };
 }
 
 const ENTITY = /<([^<>|]+)(?:\|([^<>]*))?>/g;
 
 /** id пользователей, упомянутых без подписи: их имена надо узнать до `plainText`. */
 export function mentionedUsers(text: string): string[] {
-    return [...text.matchAll(ENTITY)].flatMap(([, body, label]) =>
-        body?.startsWith("@") && label === undefined ? [body.slice(1)] : [],
-    );
+    return [...text.matchAll(/<@[^<>|]+>/g)].map(([mention]) => mention.slice(2, -1));
 }
 
 /** Разметка Slack → текст для терминала: упоминания, каналы и ссылки без угловых скобок. */

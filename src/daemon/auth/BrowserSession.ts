@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import { ClockDIToken, type IClock } from "../../common/Clock.ts";
 import { token } from "../../di/Container.ts";
 import { RpcError } from "../../protocol/Protocol.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "../DaemonConfig.ts";
@@ -39,28 +40,30 @@ const CDP_TIMEOUT_MS = 5000;
 
 /** Берёт токены и куку `d` из вкладки Slack в `terminal-browser` по протоколу отладки Chrome. */
 export class TerminalBrowserSession implements IBrowserSession {
-    public static dependencies = [DaemonConfigDIToken, LogDIToken] as const;
+    public static dependencies = [DaemonConfigDIToken, LogDIToken, ClockDIToken] as const;
 
     private readonly config: DaemonConfig;
     private readonly log: Log;
-    private lastReport = "";
+    private readonly clock: IClock;
+    private lastReport: string | null = null;
 
-    public constructor(config: DaemonConfig, log: Log) {
+    public constructor(config: DaemonConfig, log: Log, clock: IClock) {
         this.config = config;
         this.log = log;
+        this.clock = clock;
     }
 
     public async read(): Promise<BrowserSessionData | null> {
         const origin = new URL(this.config.slackWebUrl).origin;
         const browsers = (await this.listBrowsers()).browsers ?? [];
         let tabs = 0;
-        let slackTabs = 0;
+        let slackTabFound = false;
         for (const browser of browsers) {
             for (const tab of browser.tabs ?? []) {
                 tabs++;
                 if (browser.cdpPort === undefined || tab.targetId === undefined) continue;
-                if (!URL.canParse(tab.url ?? "") || new URL(tab.url ?? "").origin !== origin) continue;
-                slackTabs++;
+                if (URL.parse(String(tab.url))?.origin !== origin) continue;
+                slackTabFound = true;
                 const data = await this.readTab(`ws://127.0.0.1:${browser.cdpPort}/devtools/page/${tab.targetId}`);
                 if (data !== null) {
                     this.report(`session found (workspaces: ${data.teams.length})`);
@@ -68,7 +71,7 @@ export class TerminalBrowserSession implements IBrowserSession {
                 }
             }
         }
-        if (slackTabs === 0) this.report(`no tab at ${origin} (browsers: ${browsers.length}, tabs: ${tabs})`);
+        if (!slackTabFound) this.report(`no tab at ${origin} (browsers: ${browsers.length}, tabs: ${tabs})`);
         return null;
     }
 
@@ -93,7 +96,7 @@ export class TerminalBrowserSession implements IBrowserSession {
         try {
             await new Promise<void>((resolve, reject) => {
                 socket.addEventListener("open", () => resolve());
-                socket.addEventListener("error", () => reject(new Error("cdp connection failed")));
+                socket.addEventListener("error", reject);
             });
             const page = (await this.command(socket, 1, "Runtime.evaluate", {
                 expression: "JSON.stringify([localStorage.getItem('localConfig_v2'), navigator.userAgent])",
@@ -125,15 +128,13 @@ export class TerminalBrowserSession implements IBrowserSession {
 
     private command(socket: WebSocket, id: number, method: string, params: object): Promise<unknown> {
         return new Promise<unknown>((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error("cdp timeout")), CDP_TIMEOUT_MS);
-            const onMessage = (event: MessageEvent): void => {
+            const cancelTimeout = this.clock.after(CDP_TIMEOUT_MS, reject);
+            socket.addEventListener("message", (event) => {
                 const reply = JSON.parse(String(event.data)) as { id?: number; result?: unknown };
                 if (reply.id !== id) return;
-                clearTimeout(timer);
-                socket.removeEventListener("message", onMessage);
+                cancelTimeout();
                 resolve(reply.result);
-            };
-            socket.addEventListener("message", onMessage);
+            });
             socket.send(JSON.stringify({ id, method, params }));
         });
     }

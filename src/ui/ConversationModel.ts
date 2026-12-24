@@ -1,5 +1,5 @@
 import type { IDaemonClient } from "../client/DaemonClient.ts";
-import { type ConversationRef, conversationKey, type Message, RpcError } from "../protocol/Protocol.ts";
+import { conversationKey, type ConversationRef, type Message, RpcError } from "../protocol/Protocol.ts";
 
 /** Состояние одной ленты – канала или треда: снимок от демона плюс его события. */
 export class ConversationModel {

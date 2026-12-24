@@ -1,5 +1,8 @@
+import { ClockDIToken, SystemClock } from "../common/Clock.ts";
 import { type Home, HomeDIToken } from "../common/Home.ts";
+import { TerminalDIToken } from "../common/Terminal.ts";
 import { Container, type ContainerModule } from "../di/Container.ts";
+
 import { AuthService, AuthServiceDIToken } from "./auth/AuthService.ts";
 import { BrowserSessionDIToken, TerminalBrowserSession } from "./auth/BrowserSession.ts";
 import { SessionStore, SessionStoreDIToken } from "./auth/SessionStore.ts";
@@ -20,6 +23,8 @@ export const daemonModule: ContainerModule<DaemonContext> = (container, context)
     container
         .bind(HomeDIToken, () => context.home)
         .bind(DaemonConfigDIToken, () => context.config)
+        .bind(ClockDIToken, SystemClock)
+        .bind(TerminalDIToken, () => process)
         .bind(LogDIToken, Log)
         .bind(RpcServerDIToken, RpcServer)
         .bind(SlackApiDIToken, SlackWebApi)
@@ -31,7 +36,7 @@ export const daemonModule: ContainerModule<DaemonContext> = (container, context)
         .bind(DaemonDIToken, Daemon);
 };
 
-/** Внешние границы (`SlackApiDIToken`, `BrowserSessionDIToken`) тест перепривязывает после создания. */
+/** Внешние границы (`SlackApiDIToken`, `BrowserSessionDIToken`, `ClockDIToken`, `TerminalDIToken`) тест перепривязывает после создания. */
 export function createDaemonContainer(context: DaemonContext): Container {
     return new Container().use(daemonModule, context);
 }

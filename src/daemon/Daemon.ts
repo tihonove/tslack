@@ -1,6 +1,7 @@
 import { Home, HomeDIToken } from "../common/Home.ts";
 import { token } from "../di/Container.ts";
 import { PROTOCOL_VERSION } from "../protocol/Protocol.ts";
+
 import { DaemonApi, DaemonApiDIToken } from "./DaemonApi.ts";
 import { Log, LogDIToken } from "./Log.ts";
 import { RpcServer, RpcServerDIToken } from "./RpcServer.ts";
@@ -8,22 +9,22 @@ import { RpcServer, RpcServerDIToken } from "./RpcServer.ts";
 export class Daemon {
     public static dependencies = [HomeDIToken, RpcServerDIToken, DaemonApiDIToken, LogDIToken] as const;
 
-    /** Завершается, когда демон остановлен. */
-    public readonly stopped: Promise<void>;
     private readonly home: Home;
     private readonly rpc: RpcServer;
     private readonly api: DaemonApi;
     private readonly log: Log;
-    private resolveStopped: () => void = () => undefined;
+    private readonly stopping = Promise.withResolvers<undefined>();
 
     public constructor(home: Home, rpc: RpcServer, api: DaemonApi, log: Log) {
         this.home = home;
         this.rpc = rpc;
         this.api = api;
         this.log = log;
-        this.stopped = new Promise<void>((resolve) => {
-            this.resolveStopped = resolve;
-        });
+    }
+
+    /** Завершается, когда демон остановлен. */
+    public get stopped(): Promise<void> {
+        return this.stopping.promise;
     }
 
     public async start(): Promise<void> {
@@ -42,7 +43,7 @@ export class Daemon {
     public async stop(): Promise<void> {
         await this.rpc.close();
         this.log.write("stopped");
-        this.resolveStopped();
+        this.stopping.resolve(undefined);
     }
 }
 

@@ -1,10 +1,13 @@
-import { setTimeout as sleep } from "node:timers/promises";
-
 import { DaemonClient } from "../client/DaemonClient.ts";
 import { DaemonConnector, DaemonConnectorDIToken } from "../client/DaemonConnector.ts";
+import { ClockDIToken, type IClock } from "../common/Clock.ts";
+import { type Home, HomeDIToken } from "../common/Home.ts";
+import { isProcessRunning } from "../common/Processes.ts";
+import { type ITerminal, TerminalDIToken } from "../common/Terminal.ts";
 import { token } from "../di/Container.ts";
 import { type AuthStatus, PROTOCOL_VERSION, RpcError } from "../protocol/Protocol.ts";
-import { ConversationWindow } from "../ui/ConversationWindow.ts";
+import { type ConversationWindow, ConversationWindowDIToken } from "../ui/ConversationWindow.ts";
+
 import { LoginCommand, LoginCommandDIToken } from "./LoginCommand.ts";
 
 const USAGE = `tslack – терминальный клиент Slack
@@ -27,14 +30,36 @@ const AUTH_STATES: Record<AuthStatus["state"], string> = {
 };
 
 export class Cli {
-    public static dependencies = [DaemonConnectorDIToken, LoginCommandDIToken] as const;
+    public static dependencies = [
+        HomeDIToken,
+        DaemonConnectorDIToken,
+        LoginCommandDIToken,
+        ConversationWindowDIToken,
+        TerminalDIToken,
+        ClockDIToken,
+    ] as const;
 
+    private readonly home: Home;
     private readonly connector: DaemonConnector;
     private readonly login: LoginCommand;
+    private readonly window: ConversationWindow;
+    private readonly terminal: ITerminal;
+    private readonly clock: IClock;
 
-    public constructor(connector: DaemonConnector, login: LoginCommand) {
+    public constructor(
+        home: Home,
+        connector: DaemonConnector,
+        login: LoginCommand,
+        window: ConversationWindow,
+        terminal: ITerminal,
+        clock: IClock,
+    ) {
+        this.home = home;
         this.connector = connector;
         this.login = login;
+        this.window = window;
+        this.terminal = terminal;
+        this.clock = clock;
     }
 
     /** Возвращает код выхода. */
@@ -43,7 +68,7 @@ export class Cli {
             return await this.dispatch(args);
         } catch (error) {
             if (!(error instanceof RpcError)) throw error;
-            process.stderr.write(`tslack: ${error.message}\n`);
+            this.terminal.stderr.write(`tslack: ${error.message}\n`);
             return 1;
         }
     }
@@ -57,7 +82,7 @@ export class Cli {
                 return await this.withDaemon(async (client) => {
                     const status = await client.call("auth.status", {});
                     if (status.state !== "signedIn") return this.printAuth(status) + 1;
-                    await new ConversationWindow(client).run(argument, command === "thread");
+                    await this.window.run(client, argument, command === "thread");
                     return 0;
                 });
             case "login":
@@ -71,10 +96,10 @@ export class Cli {
             case undefined:
             case "help":
             case "--help":
-                process.stdout.write(USAGE);
+                this.terminal.stdout.write(USAGE);
                 return 0;
         }
-        process.stderr.write(USAGE);
+        this.terminal.stderr.write(USAGE);
         return 2;
     }
 
@@ -88,19 +113,20 @@ export class Cli {
     }
 
     private printAuth(status: AuthStatus): number {
-        const who = status.team === null ? "" : ` – ${status.user ?? "?"} в ${status.team}`;
-        process.stdout.write(`Slack: ${AUTH_STATES[status.state]}${who}\n`);
+        const who = status.state === "signedOut" ? "" : ` – ${status.user} в ${status.team}`;
+        this.terminal.stdout.write(`Slack: ${AUTH_STATES[status.state]}${who}\n`);
         return 0;
     }
 
     private async runDaemon(): Promise<number> {
-        if (await this.stopRunningDaemon()) process.stderr.write("Работавший демон остановлен, запускаю здесь\n");
-        await import("../daemon/Main.ts");
-        return 0;
+        if (await this.stopRunningDaemon()) this.terminal.stderr.write("Работавший демон остановлен, запускаю здесь\n");
+        // Остальным командам код демона не нужен.
+        const { runDaemon } = await import("../daemon/DaemonRunner.ts");
+        return await runDaemon(this.home, process.env);
     }
 
     private async stopDaemon(): Promise<number> {
-        process.stdout.write((await this.stopRunningDaemon()) ? "Демон остановлен\n" : "Демон не запущен\n");
+        this.terminal.stdout.write((await this.stopRunningDaemon()) ? "Демон остановлен\n" : "Демон не запущен\n");
         return 0;
     }
 
@@ -114,21 +140,15 @@ export class Cli {
         await client.call("daemon.stop", {});
         client.close();
         // Ждём выхода процесса: иначе он удалит файл сокета уже у следующего демона.
-        const deadline = Date.now() + STOP_TIMEOUT_MS;
-        while (this.isRunning(pid)) {
-            if (Date.now() > deadline) throw new RpcError("daemon_not_stopped", `Демон (pid ${pid}) не остановился`);
-            await sleep(20);
+        const deadline = this.clock.now() + STOP_TIMEOUT_MS;
+        while (isProcessRunning(pid)) {
+            if (this.clock.now() > deadline) {
+                // Stryker disable next-line StringLiteral: код ошибки до пользователя не доходит, виден только текст
+                throw new RpcError("daemon_not_stopped", `Демон (pid ${pid}) не остановился`);
+            }
+            await this.clock.sleep(20);
         }
         return true;
-    }
-
-    private isRunning(pid: number): boolean {
-        try {
-            process.kill(pid, 0);
-            return true;
-        } catch {
-            return false;
-        }
     }
 }
 
