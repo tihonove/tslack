@@ -20,7 +20,7 @@ export interface FeedPalette {
     readonly foreground: number;
     /** Фон сообщения: у того, на котором курсор, он другой. */
     readonly background: number;
-    /** Фон строк из `margin`: курсор их не подсвечивает. */
+    /** Фон строк из `margin`: ни курсор, ни мышь их не подсвечивают. */
     readonly marginBackground: number;
     resolve(color: StyleColor): number;
 }
@@ -52,6 +52,8 @@ export class MessageFeedElement extends ScrollableElement {
     /** `null` – лента стоит в конце. */
     private anchor: Anchor | null = null;
     private cursor: string | null = null;
+    /** Строка окна под мышью. Не id сообщения: при прокрутке под неподвижную мышь приезжает другое. */
+    private pointerY: number | null = null;
 
     public constructor() {
         super();
@@ -113,6 +115,8 @@ export class MessageFeedElement extends ScrollableElement {
         if (event instanceof TUIKeyboardEvent && event.type === "keypress") this.handleKey(event);
         else if (event instanceof TUIMouseEvent && event.type === "wheel") this.handleWheel(event);
         else if (event instanceof TUIMouseEvent && event.type === "click") this.handleClick(event);
+        else if (event instanceof TUIMouseEvent && event.type === "mousemove") this.pointAt(event.localY);
+        else if (event instanceof TUIMouseEvent && event.type === "mouseleave") this.pointAt(null);
         else super.performDefaultAction(event);
     }
 
@@ -120,14 +124,19 @@ export class MessageFeedElement extends ScrollableElement {
         const { scrollTop, viewportWidth, viewportHeight } = viewport;
         const { fg, bg } = this.resolvedStyle;
         const clipped = context.withClip(new Rect(this.globalPosition, this.layoutSize));
+        const hovered = this.hoveredIndex();
         const blank = " ".repeat(viewportWidth);
         for (const [index, item] of this.items.entries()) {
             const top = this.top(index) - scrollTop;
             const height = this.itemHeight(index);
             // Невидимое не рисуем: рисование запрашивает картинки.
             if (top + height <= 0 || top >= viewportHeight) continue;
-            const isCurrent = this.isFocused && item.id === this.cursor;
-            const background = isCurrent ? this.styleVar("list.hoverBackground") : bg;
+            const background =
+                this.isFocused && item.id === this.cursor
+                    ? this.styleVar("list.inactiveSelectionBackground")
+                    : index === hovered
+                      ? this.styleVar("list.hoverBackground")
+                      : bg;
             const visible = clipped.withOffset(new Offset(0, top));
             for (let y = item.margin(viewportWidth); y < height; y++) {
                 visible.drawText(0, y, blank, { fg, bg: background });
@@ -171,9 +180,25 @@ export class MessageFeedElement extends ScrollableElement {
     }
 
     private handleClick(event: TUIMouseEvent): void {
-        const line = this.scrollTop + event.localY;
-        const index = this.items.findIndex((_item, candidate) => line < this.top(candidate + 1));
+        const index = this.indexAt(event.localY);
         if (event.button === "left" && index !== -1) this.moveCursor(index);
+    }
+
+    private pointAt(y: number | null): void {
+        const before = this.hoveredIndex();
+        this.pointerY = y;
+        // Мышь шлёт событие на каждую клетку, а перерисовать надо только при переходе на другое сообщение.
+        if (this.hoveredIndex() !== before) this.markDirty();
+    }
+
+    private hoveredIndex(): number {
+        return this.pointerY === null ? -1 : this.indexAt(this.pointerY);
+    }
+
+    /** Сообщение на строке окна; ниже последнего – -1. */
+    private indexAt(y: number): number {
+        const line = this.scrollTop + y;
+        return this.items.findIndex((_item, candidate) => line < this.top(candidate + 1));
     }
 
     /** Шаг стрелки: сначала докрутить текущее сообщение до края, потом перейти к соседнему. */

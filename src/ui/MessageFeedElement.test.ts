@@ -6,7 +6,8 @@ import { beforeEach, expect, test } from "vitest";
 
 import { type FeedItem, MessageFeedElement } from "./MessageFeedElement.ts";
 
-const HOVER = 0x112233;
+const CURSOR = 0x112233;
+const HOVER = 0x445566;
 
 /** Сообщение, в котором каждая строка подписана: `a0`, `a1`… Узкой ленте нужно вдвое больше строк. */
 function item(id: string, lines: number, margin = 0): FeedItem {
@@ -27,7 +28,10 @@ let app: TestApp;
 
 beforeEach(() => {
     feed = new MessageFeedElement();
-    app = TestApp.createWithContent(feed, new Size(10, 4), { "list.hoverBackground": HOVER });
+    app = TestApp.createWithContent(feed, new Size(10, 4), {
+        "list.inactiveSelectionBackground": CURSOR,
+        "list.hoverBackground": HOVER,
+    });
     feed.focus();
 });
 
@@ -175,7 +179,7 @@ test("a left click moves the cursor, a click below the messages does nothing", (
 
 test("the message under the cursor is highlighted without its margin, and only with focus", () => {
     show(item("a", 1), item("b", 3, 1));
-    const backgrounds = (): boolean[] => [0, 1, 2, 3].map((y) => app.backend.getBgAt(new Point(9, y)) === HOVER);
+    const backgrounds = (): boolean[] => [0, 1, 2, 3].map((y) => app.backend.getBgAt(new Point(9, y)) === CURSOR);
 
     expect(backgrounds()).toEqual([false, false, true, true]);
     feed.blur();
@@ -320,7 +324,7 @@ test("only messages on the screen are painted", () => {
 test("the highlight ends with the message", () => {
     show(item("a", 1), item("b", 1));
 
-    expect([0, 1, 2].map((y) => app.backend.getBgAt(new Point(9, y)) === HOVER)).toEqual([false, true, false]);
+    expect([0, 1, 2].map((y) => app.backend.getBgAt(new Point(9, y)) === CURSOR)).toEqual([false, true, false]);
 });
 
 test("a feed that was given nothing is empty", () => {
@@ -344,5 +348,71 @@ test("a moved cursor is redrawn at once, even if nothing scrolls", () => {
 
     app.sendKey("ArrowUp");
 
-    expect(app.backend.getBgAt(new Point(9, 0))).toBe(HOVER);
+    expect(app.backend.getBgAt(new Point(9, 0))).toBe(CURSOR);
+});
+
+/** Чем подсвечена каждая строка экрана: курсором, мышью или ничем. Кадр сам не просит. */
+function highlights(): string {
+    const marks = new Map([
+        [CURSOR, "C"],
+        [HOVER, "h"],
+    ]);
+    return [0, 1, 2, 3].map((y) => marks.get(app.backend.getBgAt(new Point(9, y))) ?? "-").join("");
+}
+
+test("the message under the mouse is highlighted, the cursor stays more visible and where it was", () => {
+    show(item("a", 2, 1), item("b", 1), item("c", 1));
+    expect(highlights()).toBe("---C");
+
+    mouse("move", "none", 1);
+    expect(highlights()).toBe("-h-C");
+    mouse("move", "none", 2);
+    expect(highlights()).toBe("--hC");
+    mouse("move", "none", 3);
+    expect(highlights()).toBe("---C");
+    expect(feed.cursorId).toBe("c");
+
+    feed.blur();
+    app.render();
+    expect(highlights()).toBe("---h");
+});
+
+test("below the last message there is nothing to highlight", () => {
+    show(item("a", 1), item("b", 1));
+    mouse("move", "none", 0);
+    mouse("move", "none", 2);
+
+    expect(highlights()).toBe("-C--");
+});
+
+test("scrolling brings another message under a mouse that does not move", () => {
+    show(item("a", 3), item("b", 3), item("c", 1));
+    mouse("move", "none", 0);
+    expect(highlights()).toBe("hhhC");
+
+    mouse("scroll-up", "none", 0);
+    expect(lines()).toBe("a0 a1 a2 b0");
+    expect(highlights()).toBe("hhh-");
+});
+
+test("the highlight goes away with the mouse", () => {
+    show(item("a", 1), item("b", 1));
+    mouse("move", "none", 0);
+    expect(highlights()).toBe("hC--");
+
+    mouse("move", "none", 4);
+
+    expect(highlights()).toBe("-C--");
+});
+
+test("moving the mouse within one message redraws nothing", () => {
+    let paints = 0;
+    show({ ...item("a", 3), paint: () => paints++ }, item("b", 1));
+    mouse("move", "none", 0);
+    paints = 0;
+
+    mouse("move", "none", 1);
+    expect(paints).toBe(0);
+    mouse("move", "none", 3);
+    expect(paints).toBe(1);
 });
