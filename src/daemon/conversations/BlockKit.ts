@@ -48,7 +48,7 @@ function blockKitBlock(node: SlackNode, context: MessageContext): MessageBlock[]
         case "image":
             return imageOf(node, context);
         case "video":
-            return [textBlock([{ text: `▶ ${plainOf(node.title)}`, ...link(node.title_url) }])];
+            return [textBlock([{ text: `▶ ${plainOf(node.title)}`, url: node.title_url }])];
         case "file":
             // Сам файл лежит в `files` сообщения.
             return [];
@@ -84,7 +84,7 @@ function richTextSpan(node: SlackNode, context: MessageContext): TextSpan {
     const text = plainOf(node.text);
     switch (node.type) {
         case "link":
-            return { ...style, text: text || String(node.url), ...link(node.url) };
+            return { ...style, text: text || String(node.url), url: node.url };
         case "emoji":
             return { ...style, text: emojiText(node.name ?? "") };
         case "user":
@@ -115,7 +115,7 @@ function trimEnd(spans: readonly TextSpan[]): TextSpan[] {
 function controls(nodes: readonly SlackNode[], context: MessageContext): MessageBlock[] {
     const images = nodes.filter(({ type }) => type === "image").flatMap((node) => imageOf(node, context));
     const labels = nodes
-        .map((node) => ({ text: plainOf(node.text) || plainOf(node.placeholder), ...link(node.url) }))
+        .map((node) => ({ text: plainOf(node.text) || plainOf(node.placeholder), url: node.url }))
         .filter(({ text }) => text !== "")
         .flatMap(({ text, ...rest }, index) => [
             ...(index === 0 ? [] : [{ text: "  " }]),
@@ -146,8 +146,4 @@ function plainOf(node: string | SlackNode | undefined): string {
 
 function children(node: SlackNode): readonly SlackNode[] {
     return node.elements ?? [];
-}
-
-function link(url: string | undefined): SpanStyle {
-    return url === undefined ? {} : { url };
 }

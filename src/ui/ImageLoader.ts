@@ -31,7 +31,8 @@ const CELL_HEIGHT = 32;
 export class ImageLoader {
     /** `null` – ещё грузится или не загрузилась. */
     private readonly images = new Map<string, ImageCells | null>();
-    private readonly transmitted = new Set<number>();
+    /** Чем убрать из терминала каждую переданную картинку. */
+    private readonly removals = new Set<() => void>();
     private readonly listeners = new Set<() => void>();
     private readonly client: IDaemonClient;
     private readonly graphics: IGraphics | null;
@@ -61,7 +62,7 @@ export class ImageLoader {
             { width: box.columns * CELL_WIDTH, height: box.rows * CELL_HEIGHT },
             (png) => {
                 const id = graphics.transmit(png, box.columns, box.rows);
-                this.transmitted.add(id);
+                this.removals.add(() => graphics.remove(id));
                 this.hasUnseen ||= !this.isVisible;
                 return (column, row) => ({ char: placeholder(column, row), fg: id, bg: null });
             },
@@ -82,11 +83,12 @@ export class ImageLoader {
 
     /** Забывает всё, в том числе неудачи: при следующей отрисовке картинки загрузятся и передадутся заново. */
     public clear(): void {
+        // Stryker disable next-line UpdateOperator: важно только, что число другое
         this.generation++;
         this.images.clear();
         this.hasUnseen = false;
-        for (const id of this.transmitted) this.graphics?.remove(id);
-        this.transmitted.clear();
+        for (const remove of this.removals) remove();
+        this.removals.clear();
     }
 
     /** Скрытому окну tmux картинки не передаёт: полученное за это время загружается заново, когда окно видно. */

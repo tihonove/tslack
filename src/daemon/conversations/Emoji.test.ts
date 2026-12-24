@@ -10,6 +10,8 @@ test.each([
     ["woman-running", "🏃‍♀\uFE0F"],
     ["wave::skin-tone-2", "👋🏻"],
     ["wave::skin-tone-6", "👋🏿"],
+    ["wave::skin-tone-4", "👋🏽"],
+    ["wave::skin-tone-5", "👋🏾"],
     ["v::skin-tone-3", "✌🏼"],
     ["woman-running::skin-tone-4", "🏃🏽‍♀\uFE0F"],
     ["party-parrot", null],

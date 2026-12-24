@@ -21,11 +21,11 @@ export class GraphicsProbe implements IGraphicsProbe {
     }
 
     public isKitty(): boolean {
-        const { TSLACK_GRAPHICS: forced, TMUX: tmux, TERM: term = "" } = this.env;
+        const { TSLACK_GRAPHICS: forced, TMUX: tmux, TERM: term } = this.env;
         if (forced !== undefined) return forced === "kitty";
-        if (!tmux) return TERMINALS.has(term);
-        const [client = "", passthrough] = this.askTmux().split(" ");
-        return TERMINALS.has(client) && (passthrough === "on" || passthrough === "all");
+        if (!tmux) return TERMINALS.has(String(term));
+        const [client, passthrough] = this.askTmux().split(" ");
+        return TERMINALS.has(String(client)) && (passthrough === "on" || passthrough === "all");
     }
 
     /** Терминал, из которого подключён tmux, и пропускает ли tmux к нему графику. */
@@ -36,10 +36,12 @@ export class GraphicsProbe implements IGraphicsProbe {
             return execFileSync("tmux", ["display-message", "-p", "-t", target, format], {
                 env: this.env,
                 encoding: "utf8",
+                // Stryker disable next-line ArrayDeclaration,StringLiteral: чтобы ошибка tmux не попала на экран
                 stdio: ["ignore", "pipe", "ignore"],
                 timeout: 1000,
             }).trim();
         } catch {
+            // Stryker disable next-line StringLiteral: терминала с таким именем нет
             return "";
         }
     }

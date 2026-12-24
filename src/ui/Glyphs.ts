@@ -29,7 +29,7 @@ export function glyphs(text: string, style: GlyphStyle = {}): Glyph[] {
     const safe = text.replaceAll("\t", TAB).replace(UNSAFE, "");
     return Array.from(segmentGraphemes(safe), ({ segment }) => ({
         char: segment,
-        width: segment === "\n" ? 0 : getGraphemeDisplayWidth(segment),
+        width: getGraphemeDisplayWidth(segment),
         style,
     }));
 }

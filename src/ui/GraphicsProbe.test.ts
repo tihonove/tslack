@@ -3,9 +3,11 @@ import { join } from "node:path";
 
 import { expect, test } from "vitest";
 
+import { createCliContainer } from "../cli/CliModule.ts";
+import { Home } from "../common/Home.ts";
 import { TempDir } from "../testing/TempDir.ts";
 
-import { GraphicsProbe } from "./GraphicsProbe.ts";
+import { GraphicsProbe, GraphicsProbeDIToken } from "./GraphicsProbe.ts";
 
 test.each([
     [{ TERM: "xterm-kitty" }, true],
@@ -29,9 +31,25 @@ test.each([
 ])("inside tmux asks it about the outer terminal: %j", (answer, expected) => {
     using dir = new TempDir();
     const tmux = join(dir.path, "tmux");
-    writeFileSync(tmux, `#!/bin/sh\n[ "$1 $2 $3 $4" = "display-message -p -t %7" ] && echo "${answer}"\n`);
+    writeFileSync(
+        tmux,
+        `#!/bin/sh\n[ "$*" = "display-message -p -t %7 #{client_termname} #{allow-passthrough}" ] && echo "${answer}"\n`,
+    );
     chmodSync(tmux, 0o755);
     const env = { TERM: "tmux-256color", TMUX: "/tmp/tmux", TMUX_PANE: "%7", PATH: dir.path };
 
     expect(new GraphicsProbe(env).isKitty()).toBe(expected);
+});
+
+test("outside a known pane tmux picks the client itself", () => {
+    using dir = new TempDir();
+    const tmux = join(dir.path, "tmux");
+    writeFileSync(tmux, '#!/bin/sh\n[ "$4" = "" ] && echo "xterm-kitty on"\n');
+    chmodSync(tmux, 0o755);
+
+    expect(new GraphicsProbe({ TMUX: "/tmp/tmux", PATH: dir.path }).isKitty()).toBe(true);
+});
+
+test("the command line asks the environment of the process", () => {
+    expect(createCliContainer(new Home("/nonexistent")).get(GraphicsProbeDIToken)).toBeInstanceOf(GraphicsProbe);
 });

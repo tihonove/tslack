@@ -37,7 +37,7 @@ test.each<[string, (TextSpan | string)[]]>([
         ],
     ],
     ["snake_case_name 2*3*4 * a *", ["snake_case_name 2*3*4 * a *"]],
-    ["`a *b* &amp; <https://x.y|x>`", [{ text: "a *b* & x", code: true }]],
+    ["`a *b* &amp; <https://x.y|xyz>`", [{ text: "a *b* & xyz", code: true }]],
     ["`<https://x.y>`", [{ text: "https://x.y", code: true }]],
     [
         "<@U1> <@U2> <@U3|carl>",
@@ -67,6 +67,7 @@ test.each<[string, (TextSpan | string)[]]>([
     ["<!date^1^{date}|today><!date^1^{date}>", ["today", ""]],
     ["<https://x.y/?a=1&amp;b=2|a &amp; b>", [{ text: "a & b", url: "https://x.y/?a=1&b=2" }]],
     ["*<https://x.y>*", [{ text: "https://x.y", url: "https://x.y", bold: true }]],
+    ["<https://x.y/mailto:a>", [{ text: "https://x.y/mailto:a", url: "https://x.y/mailto:a" }]],
     ["<mailto:a@b.c>", [{ text: "a@b.c", url: "mailto:a@b.c" }]],
     [":tada: :wave::skin-tone-2: :custom: 10:30:45", ["🎉", " ", "👋🏻", " ", ":custom:", " 10", ":30:", "45"]],
 ])("mrkdwn %s", (source, spans) => {
@@ -80,6 +81,11 @@ test("mrkdwn paragraphs: quotes and code apart from the text", () => {
         text("after"),
         { kind: "code", text: "let a < 1;\n\n  b" },
         text("end"),
+    ]);
+    expect(blocks({ text: "a\n>b\nc\nd" })).toEqual([
+        text("a"),
+        { kind: "bar", color: null, blocks: [text("b")] },
+        text("c\nd"),
     ]);
     expect(blocks({ text: "" })).toEqual([]);
     expect(blocks({})).toEqual([]);
@@ -111,7 +117,7 @@ test("rich text: every inline element", () => {
                 { type: "date", fallback: "today" },
                 { type: "color", value: "#fff" },
                 { type: "future" },
-                { type: "text", text: "last\n" },
+                { type: "text", text: "la\nst\n" },
             ],
         }),
     ).toEqual([
@@ -129,7 +135,7 @@ test("rich text: every inline element", () => {
             "today",
             "#fff",
             "",
-            "last",
+            "la\nst",
         ),
     ]);
 });
@@ -192,6 +198,8 @@ test("Block Kit: layout as text, controls as labels", () => {
                     ],
                 },
                 { type: "actions" },
+                { type: "rich_text" },
+                { type: "section", fields: [{ type: "mrkdwn", text: "`:tada:`" }] },
                 { type: "video", title: plain("Demo"), title_url: "https://v" },
                 { type: "file" },
                 { type: "table" },
@@ -206,6 +214,7 @@ test("Block Kit: layout as text, controls as labels", () => {
         text({ text: "[Open]", url: "https://x.y" }),
         text("logo", "  ", { text: "ci", italic: true }, "  ", "now"),
         text("[Retry]", "  ", "[Pick]"),
+        text({ text: ":tada:", code: true }),
         text({ text: "▶ Demo", url: "https://v" }),
         text({ text: "[table]", italic: true }),
         text({ text: "[блок]", italic: true }),
@@ -312,6 +321,8 @@ test.each([
     ["danger", "#a30200"],
     ["#ABCDEF", "#abcdef"],
     ["12345", null],
+    ["x123456", null],
+    ["1234567", null],
     [undefined, null],
 ])("the edge of a card for %s is %s", (color, expected) => {
     expect(blocks({ attachments: [{ text: "x", ...(color === undefined ? {} : { color }) }] })).toMatchObject([
@@ -343,4 +354,19 @@ test("files: a link with details, and a preview if Slack made one", () => {
         text("📷 ", "c.mp4"),
         text({ text: "Файл удалён", italic: true }),
     ]);
+});
+
+test.each(["thumb_720", "thumb_480", "thumb_360", "thumb_video", "thumb_pdf"])("%s is a preview", (field) => {
+    expect(blocks({ files: [{ [field]: PICTURE }] })).toContainEqual({
+        kind: "image",
+        image: { url: PICTURE, width: null, height: null },
+    });
+});
+
+test.each([
+    [1023, "1023 Б"],
+    [1024, "1 КБ"],
+    [1024 * 1024, "1,0 МБ"],
+])("%i bytes is %s", (size, expected) => {
+    expect(blocks({ files: [{ name: "a", size }] })).toEqual([text("📎 ", "a", ` (${expected})`)]);
 });

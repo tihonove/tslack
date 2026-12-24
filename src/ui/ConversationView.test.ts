@@ -148,6 +148,19 @@ test("messages of one author go together until another author, a pause, a day or
     ]);
 });
 
+test("events of the channel follow each other without gaps, whoever they are about", async () => {
+    daemon.slack.messages.push(
+        { ts: "1700000000.0", user: "U1", text: "joined", subtype: "channel_join" },
+        { ts: "1700000001.0", user: "U2", text: "joined too", subtype: "channel_join" },
+    );
+    const { app, model } = await open(new Size(30, 6));
+
+    await model.load();
+    app.render();
+
+    expect(app.backend.screenToString()).toMatch(/joined {2}22:13 *\n {5}joined too/);
+});
+
 test("a message of another year is dated with it", async () => {
     daemon.slack.messages.push({ ts: "1600000000.0", user: "U1", text: "old" });
     const { app, model } = await open(new Size(30, 8));

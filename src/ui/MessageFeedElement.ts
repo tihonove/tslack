@@ -1,4 +1,4 @@
-import { type BoxConstraints, Offset, Point, Rect, type Size } from "@tuidom/core/common/geometryPromitives";
+import { type BoxConstraints, Offset, Rect, type Size } from "@tuidom/core/common/geometryPromitives";
 import type { TUIEventBase } from "@tuidom/core/dom/events/tuiEventBase";
 import { TUIKeyboardEvent } from "@tuidom/core/dom/events/tuiKeyboardEvent";
 import { TUIMouseEvent } from "@tuidom/core/dom/events/tuiMouseEvent";
@@ -20,15 +20,19 @@ export interface FeedPalette {
     readonly foreground: number;
     /** Фон сообщения: у того, на котором курсор, он другой. */
     readonly background: number;
+    /** Фон строк из `margin`: курсор их не подсвечивает. */
+    readonly marginBackground: number;
     resolve(color: StyleColor): number;
 }
 
 /** Место в ленте, которое не сдвигается, когда меняется ширина или содержимое. */
-type Anchor = { readonly kind: "end" } | { readonly kind: "item"; readonly id: string; readonly offset: number };
+interface Anchor {
+    readonly id: string;
+    readonly offset: number;
+}
 
 const WHEEL_LINES = 3;
 const LONG_ITEM_STEP = 3;
-const END: Anchor = { kind: "end" };
 
 /**
  * Лента сообщений. В отличие от `ListViewElement` прокручивается построчно, и сообщение бывает видно частично:
@@ -39,12 +43,14 @@ const END: Anchor = { kind: "end" };
 export class MessageFeedElement extends ScrollableElement {
     private items: readonly FeedItem[] = [];
     /** Верх каждого сообщения; посчитано для ширины `measuredWidth`. */
+    // Stryker disable next-line ArrayDeclaration: первая же раскладка считает заново
     private tops: readonly number[] = [];
     private lineCount = 0;
     private measuredWidth = 0;
     /** Высота окна из последней раскладки. `layoutSize` не годится: после `markDirty` он раскладывает ленту заново. */
     private viewportHeight = 0;
-    private anchor: Anchor = END;
+    /** `null` – лента стоит в конце. */
+    private anchor: Anchor | null = null;
     private cursor: string | null = null;
 
     public constructor() {
@@ -67,14 +73,14 @@ export class MessageFeedElement extends ScrollableElement {
 
     /** Заменяет сообщения. Курсор, стоявший на последнем, переходит на новое последнее. */
     public setItems(items: readonly FeedItem[]): void {
-        const wasLast = this.cursor === null || this.cursor === this.items.at(-1)?.id;
+        const wasLast = this.cursor === this.items.at(-1)?.id;
         this.items = items;
         if (wasLast || !items.some(({ id }) => id === this.cursor)) this.cursor = items.at(-1)?.id ?? null;
         this.markDirty();
     }
 
     public scrollToEnd(): void {
-        this.anchor = END;
+        this.anchor = null;
         this.cursor = this.items.at(-1)?.id ?? null;
         this.markDirty();
     }
@@ -90,15 +96,14 @@ export class MessageFeedElement extends ScrollableElement {
 
     protected override performLayout(constraints: BoxConstraints): Size {
         this.measure(constraints.maxWidth);
-        const { anchor } = this;
-        const index = anchor.kind === "end" ? -1 : this.items.findIndex(({ id }) => id === anchor.id);
-        // За концом ленты смещение поправит базовый класс.
-        this.scrollTop =
-            anchor.kind === "end"
-                ? this.contentHeight
-                : index === -1
-                  ? this.scrollTop
-                  : this.top(index) + Math.min(anchor.offset, this.itemHeight(index) - 1);
+        if (this.anchor === null) {
+            this.scrollTop = this.lineCount;
+        } else {
+            const { id, offset } = this.anchor;
+            const index = this.items.findIndex((item) => item.id === id);
+            // Сообщение исчезло – остаёмся на той же строке; за концом ленты её поправит базовый класс.
+            if (index !== -1) this.scrollTop = this.top(index) + Math.min(offset, this.itemHeight(index) - 1);
+        }
         const size = super.performLayout(constraints);
         this.viewportHeight = size.height;
         return size;
@@ -114,26 +119,23 @@ export class MessageFeedElement extends ScrollableElement {
     protected override renderViewport(context: RenderContext, viewport: ScrollViewportInfo): void {
         const { scrollTop, viewportWidth, viewportHeight } = viewport;
         const { fg, bg } = this.resolvedStyle;
-        const clear = (from: number, to: number, background: number): void => {
-            for (let y = Math.max(0, from); y < Math.min(viewportHeight, to); y++) {
-                for (let x = 0; x < viewportWidth; x++) {
-                    context.setCell(x, y, { char: " ", fg, bg: background, style: 0, width: 1 });
-                }
-            }
-        };
-        clear(0, viewportHeight, bg);
+        const clipped = context.withClip(new Rect(this.globalPosition, this.layoutSize));
+        const blank = " ".repeat(viewportWidth);
         for (const [index, item] of this.items.entries()) {
             const top = this.top(index) - scrollTop;
             const height = this.itemHeight(index);
+            // Невидимое не рисуем: рисование запрашивает картинки.
             if (top + height <= 0 || top >= viewportHeight) continue;
             const isCurrent = this.isFocused && item.id === this.cursor;
             const background = isCurrent ? this.styleVar("list.hoverBackground") : bg;
-            clear(top + item.margin(viewportWidth), top + height, background);
-            const { x, y } = this.globalPosition;
-            const visible = context.withClip(new Rect(new Point(x, y), this.layoutSize)).withOffset(new Offset(0, top));
+            const visible = clipped.withOffset(new Offset(0, top));
+            for (let y = item.margin(viewportWidth); y < height; y++) {
+                visible.drawText(0, y, blank, { fg, bg: background });
+            }
             item.paint(visible, viewportWidth, {
                 foreground: fg,
                 background,
+                marginBackground: bg,
                 resolve: (color) => this.resolveColor(color),
             });
         }
@@ -179,7 +181,6 @@ export class MessageFeedElement extends ScrollableElement {
         const viewTop = this.scrollTop;
         const viewBottom = viewTop + this.viewportHeight;
         const current = this.items.findIndex(({ id }) => id === this.cursor);
-        if (current === -1) return;
 
         if (this.top(current) >= viewBottom || this.top(current + 1) <= viewTop) {
             // Курсор остался за экраном после колеса: возвращаем его туда, куда смотрит человек.
@@ -199,17 +200,15 @@ export class MessageFeedElement extends ScrollableElement {
         const next = current + direction;
         if (next < 0 || next >= this.items.length) return;
         this.moveCursor(next);
-        this.reveal(next, direction);
+        this.reveal(next);
     }
 
     /** Показывает сообщение целиком, а высокое – с того края, с которого к нему пришли. */
-    private reveal(index: number, direction: 1 | -1): void {
-        const height = this.viewportHeight;
+    private reveal(index: number): void {
         const alignTop = this.top(index);
-        const alignBottom = this.top(index + 1) - height;
-        const [low, high] = [Math.min(alignTop, alignBottom), Math.max(alignTop, alignBottom)];
-        if (this.itemHeight(index) > height) this.scrollTo(0, direction === 1 ? low : high);
-        else this.scrollTo(0, Math.min(high, Math.max(low, this.scrollTop)));
+        const alignBottom = this.top(index + 1) - this.viewportHeight;
+        const nearest = Math.max(Math.min(alignTop, alignBottom), this.scrollTop);
+        this.scrollTo(0, Math.min(Math.max(alignTop, alignBottom), nearest));
     }
 
     private moveCursor(index: number): void {
@@ -221,8 +220,7 @@ export class MessageFeedElement extends ScrollableElement {
         const isAtEnd = this.scrollTop + this.viewportHeight >= this.lineCount;
         const index = this.items.findIndex((_item, candidate) => this.scrollTop < this.top(candidate + 1));
         const item = isAtEnd ? undefined : this.items[index];
-        this.anchor =
-            item === undefined ? END : { kind: "item", id: item.id, offset: this.scrollTop - this.top(index) };
+        this.anchor = item === undefined ? null : { id: item.id, offset: this.scrollTop - this.top(index) };
     }
 
     private measure(width: number): void {

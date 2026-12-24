@@ -57,6 +57,25 @@ test("without graphics a cell holds two pixels; the image is asked for once", as
     expect(picture?.(1, 0)).toEqual({ char: "▀", fg: 0x00ff00, bg: 0xffffff });
 });
 
+test("the second row of cells takes the next two rows of pixels", async () => {
+    answer = async () => ({ data: Buffer.from("000001000002000003000004", "hex").toString("base64") });
+    const images = loader(false);
+    const box = { columns: 1, rows: 2 };
+    images.picture("u", box);
+    await ready();
+
+    expect(images.picture("u", box)?.(0, 1)).toEqual({ char: "▀", fg: 3, bg: 4 });
+});
+
+test("the largest box graphics can address", async () => {
+    const images = loader(true);
+    images.picture("wide", { columns: 80, rows: 1 });
+    images.picture("tall", { columns: 1, rows: 80 });
+    await ready(2);
+
+    expect(transmitted).toHaveLength(2);
+});
+
 test("with graphics the image is sent to the terminal and cells refer to it", async () => {
     answer = async () => ({ data: Buffer.from("png").toString("base64") });
     const images = loader(true);

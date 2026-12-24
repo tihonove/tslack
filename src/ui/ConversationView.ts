@@ -35,6 +35,7 @@ export class ConversationView extends VFlexElement {
     private readonly hyperlinks: boolean;
     // Stryker disable next-line StringLiteral: конструктор сразу зовёт `sync`, начальный текст не виден
     private readonly status = new TextLabelElement("");
+    // Stryker disable next-line ArrayDeclaration: конструктор сразу зовёт `sync`
     private items: readonly MessageItem[] = [];
 
     public constructor(model: ConversationModel, options: ConversationViewOptions, images: ImageLoader, clock: IClock) {

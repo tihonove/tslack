@@ -291,7 +291,10 @@ test("the session goes to Slack itself, not to the storage of avatars; a huge im
     await expect(api.download(BROWSER, own)).rejects.toThrow("too big");
     await expect(api.download(BROWSER, avatar)).rejects.toThrow("too big");
     await expect(api.download(BROWSER, `${own}?broken`)).rejects.toThrow("unreachable");
-    await expect(api.download(BROWSER, "https://example.com/1.png")).rejects.toMatchObject({ code: "image_failed" });
+    await expect(api.download(BROWSER, "https://example.com/1.png")).rejects.toMatchObject({
+        code: "image_failed",
+        message: "Картинка лежит не в Slack",
+    });
 
     const session = {
         Authorization: "Bearer xoxc-fake-ada",
@@ -304,4 +307,18 @@ test("the session goes to Slack itself, not to the storage of avatars; a huge im
         [`${own}?broken`, session],
     ]);
     expect(log().join()).not.toContain("xox");
+});
+
+test("twenty megabytes are still fine; answers without a type or a body are refused", async () => {
+    const answers = [
+        new Response("x", { headers: { "content-type": "image/png", "content-length": "20971520" } }),
+        new Response(null),
+        new Response(null, { status: 500 }),
+    ];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => answers.shift() ?? Response.error());
+    const url = "https://files.slack.com/1.png";
+
+    expect((await api.download(BROWSER, url)).toString()).toBe("x");
+    await expect(api.download(BROWSER, url)).rejects.toThrow("not an image");
+    await expect(api.download(BROWSER, url)).rejects.toThrow("http 500");
 });

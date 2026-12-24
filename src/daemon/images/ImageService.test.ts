@@ -44,6 +44,22 @@ test("pixels are exactly the requested size, three bytes each", async () => {
     expect([...pixels.subarray(9, 12)]).toEqual([0, 0, 0]);
 });
 
+test("the whole image is squeezed into the size, nothing is cut off", async () => {
+    const red = await sharp({ create: { width: 20, height: 5, channels: 3, background: "#ff0000" } })
+        .png()
+        .toBuffer();
+    const image = sharp({ create: { width: 20, height: 20, channels: 3, background: "#000000" } });
+    daemon.slack.images.set(
+        "top",
+        await image
+            .composite([{ input: red, left: 0, top: 0 }])
+            .png()
+            .toBuffer(),
+    );
+
+    expect((await load(8, 4, "pixels", "top"))[0]).toBeGreaterThan(200);
+});
+
 test("a grey image has three channels too", async () => {
     const grey = sharp({ create: { width: 2, height: 2, channels: 3, background: "#808080" } }).greyscale();
     daemon.slack.images.set("grey", await grey.png().toBuffer());

@@ -70,14 +70,14 @@ export class ConversationService {
         const [author, context] = await Promise.all([this.author(credentials, raw), this.context(credentials, raw)]);
         return {
             ts: raw.ts ?? "",
-            kind: SYSTEM_SUBTYPES.test(raw.subtype ?? "") ? "system" : "message",
+            kind: SYSTEM_SUBTYPES.test(String(raw.subtype)) ? "system" : "message",
             author,
             blocks: messageBlocks(raw, context),
             edited: raw.edited !== undefined,
-            reactions: (raw.reactions ?? []).map(({ name = "", count = 0, users = [] }) => ({
+            reactions: (raw.reactions ?? []).map(({ name = "", count = 0, users }) => ({
                 emoji: emojiText(name),
                 count,
-                mine: users.some((user) => context.isMe(user)),
+                mine: users?.some((user) => context.isMe(user)) === true,
             })),
             replyCount: raw.reply_count ?? 0,
         };
@@ -107,7 +107,10 @@ export class ConversationService {
                 channelIds.add(id);
                 return id;
             },
+            // Результат этого прохода выбрасывается.
+            // Stryker disable next-line ArrowFunction,BooleanLiteral
             isMe: () => false,
+            // Stryker disable next-line ArrowFunction,BooleanLiteral
             canDownload: () => false,
         });
         const [myId, users, channels] = await Promise.all([
@@ -143,6 +146,7 @@ export class ConversationService {
             () => {
                 // Своё id нужно только для подсветки; спросим в следующий раз.
                 this.myId = null;
+                // Stryker disable next-line StringLiteral: такого id нет ни у кого
                 return "";
             },
         );

@@ -11,6 +11,7 @@ const THUMBNAILS = ["thumb_720", "thumb_480", "thumb_360", "thumb_video", "thumb
 export function messageBlocks(message: SlackMessage, context: MessageContext): MessageBlock[] {
     return [
         ...bodyBlocks(message, context),
+        // Stryker disable next-line ArrayDeclaration: из строки вместо вложения карточки не выйдет
         ...(message.attachments ?? []).flatMap((attachment) => attachmentBlocks(attachment, context)),
         ...(message.files ?? []).flatMap((file) => fileBlocks(file, context)),
     ];
@@ -32,11 +33,7 @@ function attachmentBlocks(attachment: SlackAttachment, context: MessageContext):
     const source = attachment.author_name ?? attachment.service_name;
     const blocks = [
         ...line(source === undefined ? [] : [{ text: source, bold: true }]),
-        ...line(
-            title === undefined
-                ? []
-                : mrkdwnSpans(title, context, { bold: true, ...(title_link === undefined ? {} : { url: title_link }) }),
-        ),
+        ...line(title === undefined ? [] : mrkdwnSpans(title, context, { bold: true, url: title_link })),
         ...bodyBlocks(attachment, context),
         ...(attachment.fields ?? []).flatMap((field) =>
             line([{ text: `${field.title ?? ""}: `, bold: true }, ...mrkdwnSpans(field.value ?? "", context)]),
@@ -64,22 +61,21 @@ function attachmentBlocks(attachment: SlackAttachment, context: MessageContext):
 }
 
 function barColor(color: string | undefined): string | null {
-    const named = { good: "2eb886", warning: "daa038", danger: "a30200" }[color ?? ""] ?? color;
-    const hex = /^#?([0-9a-f]{6})$/i.exec(named ?? "")?.[1];
+    const named = { good: "2eb886", warning: "daa038", danger: "a30200" }[String(color)] ?? color;
+    const hex = /^#?([0-9a-f]{6})$/i.exec(String(named))?.[1];
     return hex === undefined ? null : `#${hex.toLowerCase()}`;
 }
 
 function fileBlocks(file: SlackFile, context: MessageContext): MessageBlock[] {
     if (file.mode === "tombstone") return [textBlock([{ text: "Файл удалён", italic: true }])];
     const name = [file.title, file.name].find((candidate) => Boolean(candidate)) ?? "файл";
-    const link = file.permalink === undefined ? {} : { url: file.permalink };
     const details = [file.pretty_type, file.size === undefined ? undefined : formatSize(file.size)]
         .filter((detail) => Boolean(detail))
         .join(", ");
     const image = thumbnail(file);
     const title = textBlock([
         { text: `${image === null ? "📎" : "📷"} ` },
-        { text: name, ...link },
+        { text: name, url: file.permalink },
         ...(details === "" ? [] : [{ text: ` (${details})` }]),
     ]);
     return image !== null && context.canDownload(image.url) ? [title, { kind: "image", image }] : [title];

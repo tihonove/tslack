@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { KittyGraphics, placeholder, randomImageId } from "./KittyGraphics.ts";
 
@@ -32,9 +32,10 @@ test("a cell carries its row and column as diacritics", () => {
     expect(placeholder(79, 0)).toBe("\u{10EEEE}\u0305\u06E2");
 });
 
-test("an image number is a colour", () => {
-    const id = randomImageId();
-
-    expect(id).toBeGreaterThanOrEqual(0x10000);
-    expect(id).toBeLessThan(0xffffff);
+test("an image number is a colour, different in every window", () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    expect(randomImageId()).toBe(0x010000);
+    random.mockReturnValue(0.5);
+    expect(randomImageId()).toBe(0x710000);
+    random.mockRestore();
 });

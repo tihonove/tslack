@@ -71,10 +71,11 @@ export class MessageItem implements FeedItem {
 
     public paint(context: RenderContext, width: number, palette: FeedPalette): void {
         const { lines, bodyTop } = this.layout(width);
+        const above = { ...palette, background: palette.marginBackground };
         for (const [y, line] of lines.entries()) {
             let x = 0;
             const put = (glyph: Glyph): void => {
-                this.paintGlyph(context, x, y, glyph, palette);
+                this.paintGlyph(context, x, y, glyph, y < bodyTop ? above : palette);
                 x += glyph.width;
             };
             line.glyphs.forEach(put);
@@ -93,6 +94,7 @@ export class MessageItem implements FeedItem {
     }
 
     private layout(width: number): { readonly lines: readonly Line[]; readonly bodyTop: number } {
+        // Stryker disable next-line ConditionalExpression: только экономит работу
         if (this.laidOut?.width !== width) {
             const above = this.above(width);
             const body = this.hasHeader ? [...this.header(), ...this.body(width)] : this.body(width);
@@ -293,8 +295,8 @@ function initials({ id, name }: MessageAuthor): ImageCells {
 
 /** Адрес уходит в терминал, поэтому только знакомые схемы и только в виде, в котором его собрал `URL`. */
 function safeUrl(url: string | undefined): string | null {
-    if (url === undefined || !URL.canParse(url)) return null;
-    const { protocol, href } = new URL(url);
+    if (!URL.canParse(String(url))) return null;
+    const { protocol, href } = new URL(String(url));
     return ["http:", "https:", "mailto:"].includes(protocol) ? href : null;
 }
 

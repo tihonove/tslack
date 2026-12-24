@@ -1,6 +1,7 @@
 import { Size } from "@tuidom/core/common/geometryPromitives";
 import { StyleFlags } from "@tuidom/core/common/styleFlags";
 import { TuiApplication } from "@tuidom/core/dom/tuiApplication";
+import { RenderContext } from "@tuidom/core/dom/tuiElement";
 import { BodyElement } from "@tuidom/elements/body/bodyElement";
 import { HeadlessCaptureBackend } from "@tuidom/headless-backend/headlessCaptureBackend";
 import { expect, test } from "vitest";
@@ -92,12 +93,13 @@ function body(blocks: readonly MessageBlock[], width = 30): string[] {
 }
 
 test("a message has a header and at least the height of the avatar", () => {
-    const { lines, cell } = draw(message([]), PLACE);
+    const { lines, cell, asked } = draw(message([]), PLACE);
 
     expect(lines).toEqual([" AL  Ada Lovelace  10:00", ""]);
     expect([cell(5, 0).style, cell(18, 0).style]).toEqual([StyleFlags.Bold, StyleFlags.Dim]);
     expect(cell(0, 0).bg).toBe(cell(3, 1).bg);
     expect(cell(4, 0).bg).toBe(-1);
+    expect(asked).toEqual([]);
 });
 
 test("a continued message has neither", () => {
@@ -149,7 +151,10 @@ test("a day starts with a separator; messages of different authors are apart", (
 });
 
 test("a system event is one dim line with the time", () => {
-    const { lines, cell } = draw(message([text("ada вошёл"), { kind: "divider" }], { kind: "system" }), PLACE);
+    const { lines, cell } = draw(
+        message([text([{ text: "ada" }, { text: " вошёл" }]), { kind: "divider" }], { kind: "system" }),
+        PLACE,
+    );
 
     expect(lines).toEqual(["     ada вошёл  10:00"]);
     expect(cell(5, 0).style).toBe(StyleFlags.Dim);
@@ -241,12 +246,12 @@ test("quotes and cards have an edge, coloured if Slack said so", () => {
         {
             kind: "bar",
             color: null,
-            blocks: [text("one two three"), { kind: "bar", color: "#ff0000", blocks: [text("x")] }],
+            blocks: [text("one two x"), { kind: "bar", color: "#ff0000", blocks: [text("x")] }],
         },
     ];
     const { lines, cell } = draw(message(blocks), FLAT, { width: 14 });
 
-    expect(lines).toEqual(["     ┃ one two", "     ┃ three", "     ┃ ┃ x"]);
+    expect(lines).toEqual(["     ┃ one two", "     ┃ x", "     ┃ ┃ x"]);
     expect(cell(5, 0).style).toBe(StyleFlags.Dim);
     expect(cell(7, 2).fg).toBe(0xff0000);
 });
@@ -272,6 +277,7 @@ test("edited, reactions and replies follow the text", () => {
     expect(lines).toEqual(["     hi", "     (изменено)", "     :parrot:\u00A03  x\u00A01  ↳\u00A02\u00A0ответа"]);
     expect([cell(5, 2).style, cell(17, 2).style]).toEqual([StyleFlags.Bold, StyleFlags.None]);
     expect(cell(5, 2).fg).not.toBe(cell(17, 2).fg);
+    expect(cell(22, 2)).toMatchObject({ char: "↳", fg: cell(5, 2).fg });
 });
 
 test.each([
@@ -291,6 +297,7 @@ test.each([
     ["never empty", 1, 1, 80, { columns: 1, rows: 1 }],
     ["never empty when thin", 5000, 1, 80, { columns: 60, rows: 1 }],
     ["unknown size", null, null, 80, { columns: 40, rows: 10 }],
+    ["known height only", null, 100, 80, { columns: 40, rows: 10 }],
     ["half-known size", 100, null, 80, { columns: 40, rows: 10 }],
 ])("an image: %s", (_name, width, height, windowWidth, box) => {
     const image: MessageBlock = { kind: "image", image: { url: "https://f/1", width, height } };
@@ -319,6 +326,10 @@ test("links of a message, nested ones too, each once", () => {
     expect(
         messageLinks([
             text([{ text: "a", url: "https://a" }, { text: "plain" }, { text: "x", url: "file:///x" }]),
+            text([
+                { text: "h", url: "http://h" },
+                { text: "m", url: "mailto:a@b.c" },
+            ]),
             { kind: "divider" },
             {
                 kind: "bar",
@@ -326,5 +337,58 @@ test("links of a message, nested ones too, each once", () => {
                 blocks: [text([{ text: "b", url: "https://b" }]), text([{ text: "a", url: "https://a" }])],
             },
         ]),
-    ).toEqual(["https://a/", "https://b/"]);
+    ).toEqual(["https://a/", "http://h/", "mailto:a@b.c", "https://b/"]);
+});
+
+test("the eight colours of the initials", () => {
+    const colors = Array.from("ABCDEFGH", (id) => {
+        const { cell } = draw(message([], { author: { id, name: "x", avatar: null } }), PLACE);
+        return cell(0, 0).bg;
+    });
+
+    expect(new Set(colors).size).toBe(8);
+});
+
+test("the margin is everything above the message itself", () => {
+    const margin = (place: Partial<MessagePlace>): number =>
+        new MessageItem(message([]), { ...PLACE, ...place }, {} as unknown as ImageLoader, false).margin(20);
+
+    expect(margin({})).toBe(0);
+    expect(margin({ first: false })).toBe(1);
+    expect(margin({ first: false, day: "Сегодня" })).toBe(3);
+});
+
+test("the item takes plain colours from the feed and stays within the width", () => {
+    const cells = new Map<string, Partial<Cell>>();
+    const canvas = {
+        setCell: ({ x, y }: { x: number; y: number }, cell: Partial<Cell>) => cells.set(`${x}:${y}`, cell),
+    };
+    const item = new MessageItem(
+        message([text("a"), { kind: "code", text: "b" }]),
+        { ...FLAT, day: "Сегодня" },
+        {} as unknown as ImageLoader,
+        false,
+    );
+
+    item.paint(new RenderContext(canvas as unknown as RenderContext["canvas"]), 10, {
+        foreground: 1,
+        background: 2,
+        marginBackground: 4,
+        resolve: () => 3,
+    });
+
+    expect(cells.get("0:0")).toMatchObject({ char: "─", bg: 4 });
+    expect(cells.get("5:2")).toMatchObject({ char: "a", fg: 1, bg: 2 });
+    expect(cells.get("9:3")).toMatchObject({ char: " ", fg: 3, bg: 3 });
+    expect(cells.has("10:3")).toBe(false);
+});
+
+test("the parts of one link are joined by an id computed from the address", () => {
+    const { cell } = draw(message([text([{ text: "x", url: "https://example.com/x" }])]), FLAT, { hyperlinks: true });
+    const { cell: other } = draw(message([text([{ text: "x", url: "https://example.com/aa" }])]), FLAT, {
+        hyperlinks: true,
+    });
+
+    expect(cell(5, 0).char).toContain("id=jsfaa8;");
+    expect(other(5, 0).char).toContain("id=1989eiw;");
 });
