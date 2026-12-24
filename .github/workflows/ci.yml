@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Все три проверки, даже если первая упала: картина нужна сразу целиком.
+      - run: npm run format:check
+      - run: npm run typecheck
+        if: success() || failure()
+      - run: npm run lint
+        if: success() || failure()
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Младшая поддерживаемая (`engines` в package.json) и та, на которой идёт разработка.
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage
+      - run: npm run test:e2e
+        if: success() || failure()
+
+  # Настоящий Slack: только запросы с токеном приложения из тестового воркспейса. Без секрета тесты
+  # пропускаются, в том числе в PR из форков.
+  live:
+    needs: [static, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Канал один на всех: два прогона разом мешали бы друг другу.
+    concurrency:
+      group: live-slack
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:live
+        env:
+          TSLACK_LIVE_TOKEN: ${{ secrets.TSLACK_LIVE_TOKEN }}
+          TSLACK_LIVE_TEAM: ${{ vars.TSLACK_LIVE_TEAM }}
+          TSLACK_LIVE_CHANNEL: ${{ vars.TSLACK_LIVE_CHANNEL }}

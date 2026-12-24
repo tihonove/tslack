@@ -1,0 +1,42 @@
+name: Mutation
+
+on:
+  pull_request:
+    paths: ["src/**", "stryker.config.json", "vitest.config.ts", "package-lock.json"]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "От какого коммита считать изменения"
+        default: origin/main
+        type: string
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE: ${{ inputs.base || format('origin/{0}', github.base_ref) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Изменения считаются от общего предка с базой: нужна история.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:mutation -- "$BASE"
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with:
+          name: mutation-report
+          path: reports/mutation/mutation.html
+          if-no-files-found: ignore
