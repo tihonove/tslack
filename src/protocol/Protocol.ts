@@ -2,7 +2,7 @@
  * Контракт между демоном и клиентами. Новая возможность – запись в `Methods` или `Events`
  * и обработчик в демоне. Несовместимое изменение – поднять `PROTOCOL_VERSION`.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface SignedInStatus {
     /** `expired` – Slack перестал принимать токен. */
@@ -69,12 +69,17 @@ export interface MessageAuthor {
 }
 
 export interface Reaction {
+    /** Имя в Slack, без двоеточий: его принимает `conversation.react`. */
+    readonly name: string;
     /** Символ эмодзи, а у своих эмодзи воркспейса – `:имя:`. */
     readonly emoji: string;
     readonly count: number;
     /** Среди поставивших есть я. */
     readonly mine: boolean;
 }
+
+/** Эмодзи, которым можно ответить. */
+export type EmojiChoice = Pick<Reaction, "name" | "emoji">;
 
 export interface Message {
     readonly ts: string;
@@ -110,6 +115,10 @@ export interface Methods {
     "conversation.open": { params: { target: string; thread: boolean }; result: ConversationSnapshot };
     "conversation.close": { params: { ref: ConversationRef }; result: null };
     "conversation.send": { params: { ref: ConversationRef; text: string }; result: Message };
+    /** Ставит (`on`) или снимает мою реакцию. Что получилось, приходит событием `conversation.reactions`. */
+    "conversation.react": { params: { ref: ConversationRef; ts: string; name: string; on: boolean }; result: null };
+    /** Подходящие к началу имени, лучшие – первыми; на пустой запрос – самые частые. */
+    "emoji.find": { params: { query: string }; result: readonly EmojiChoice[] };
     /** Картинка ровно в `width`×`height` пикселей, данные – в base64. Адрес – из сообщения или автора. */
     "image.load": {
         params: { url: string; width: number; height: number; format: ImageFormat };
@@ -121,6 +130,8 @@ export interface Events {
     "auth.changed": AuthStatus;
     /** Сообщение появилось или изменилось: заменить по `ts` или добавить. */
     "conversation.message": { ref: ConversationRef; message: Message };
+    /** У сообщения изменились реакции: `reactions` – все, что есть теперь. */
+    "conversation.reactions": { ref: ConversationRef; ts: string; reactions: readonly Reaction[] };
 }
 
 export interface RequestFrame {

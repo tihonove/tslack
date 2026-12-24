@@ -7,6 +7,7 @@ import { AuthService, AuthServiceDIToken } from "./auth/AuthService.ts";
 import { BrowserSessionDIToken, TerminalBrowserSession } from "./auth/BrowserSession.ts";
 import { SessionStore, SessionStoreDIToken } from "./auth/SessionStore.ts";
 import { ConversationService, ConversationServiceDIToken } from "./conversations/ConversationService.ts";
+import { EmojiService, EmojiServiceDIToken } from "./conversations/EmojiService.ts";
 import { Daemon, DaemonDIToken } from "./Daemon.ts";
 import { DaemonApi, DaemonApiDIToken } from "./DaemonApi.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "./DaemonConfig.ts";
@@ -33,6 +34,7 @@ export const daemonModule: ContainerModule<DaemonContext> = (container, context)
         .bind(SessionStoreDIToken, SessionStore)
         .bind(AuthServiceDIToken, AuthService)
         .bind(ConversationServiceDIToken, ConversationService)
+        .bind(EmojiServiceDIToken, EmojiService)
         .bind(ImageServiceDIToken, ImageService)
         .bind(DaemonApiDIToken, DaemonApi)
         .bind(DaemonDIToken, Daemon);

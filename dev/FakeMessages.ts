@@ -20,7 +20,7 @@ export async function fillWithEveryKind(slack: FakeSlackServer): Promise<void> {
     };
 
     await extend("grace", `<@${grace}> has joined the channel`, { subtype: "channel_join" });
-    await extend("grace", "-", {
+    const plan = await extend("grace", "-", {
         blocks: [
             {
                 type: "rich_text",
@@ -68,12 +68,15 @@ export async function fillWithEveryKind(slack: FakeSlackServer): Promise<void> {
                 ],
             },
         ],
-        reactions: [
-            { name: "+1", count: 3, users: [ada, grace] },
-            { name: "party-parrot", count: 2, users: [grace] },
-            { name: "wave::skin-tone-4", count: 1, users: [grace] },
-        ],
     });
+    const react = async (user: "ada" | "grace", name: string): Promise<void> => {
+        await slack.call(user, "reactions.add", { channel: slack.general, timestamp: plan, name });
+    };
+    slack.emoji.push("party-parrot", "shipit");
+    await react("grace", "+1");
+    await react("ada", "+1");
+    await react("grace", "party-parrot");
+    await react("grace", "wave::skin-tone-4");
     await extend(
         "ada",
         "&gt; on a clean checkout\nDone. The *old* config was ~broken~ misleading:\n```const retries = 3;\nconst timeout = 30_000; // ms```",

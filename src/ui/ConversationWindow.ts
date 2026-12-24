@@ -11,7 +11,7 @@ import { ConversationView } from "./ConversationView.ts";
 import { ImageLoader } from "./ImageLoader.ts";
 import { type IWindowHost, WindowHostDIToken } from "./WindowHost.ts";
 
-const HINTS = " Tab – лента/ответ · Enter – отправить · y – скопировать ссылку · r – обновить · q – выход";
+const HINTS = " Tab – лента/ответ · e – реакция · y – скопировать ссылку · r – обновить · q – выход";
 
 /** Окно на весь терминал с одной лентой: канал или тред. */
 export class ConversationWindow {
@@ -54,6 +54,7 @@ export class ConversationWindow {
                     images.clear();
                     void model.load();
                 }
+                if (event.key === "e") view.pickReaction();
                 if (event.key === "y") {
                     const links = view.currentLinks;
                     if (links.length > 0) screen.copy(links.join("\n"));

@@ -87,6 +87,12 @@ export interface SlackFile {
     readonly [field: string]: unknown;
 }
 
+export interface SlackReaction {
+    readonly name?: string;
+    readonly count?: number;
+    readonly users?: readonly string[];
+}
+
 /** Поля сообщения Slack, которые читает демон. */
 export interface SlackMessage {
     readonly ts?: string;
@@ -99,11 +105,7 @@ export interface SlackMessage {
     readonly text?: string;
     readonly blocks?: readonly SlackNode[];
     readonly edited?: object;
-    readonly reactions?: readonly {
-        readonly name?: string;
-        readonly count?: number;
-        readonly users?: readonly string[];
-    }[];
+    readonly reactions?: readonly SlackReaction[];
     readonly reply_count?: number;
     readonly files?: readonly SlackFile[];
     readonly attachments?: readonly SlackAttachment[];
@@ -117,6 +119,11 @@ export interface ISlackApi {
     history(credentials: SlackCredentials, channel: string): Promise<SlackMessage[]>;
     replies(credentials: SlackCredentials, channel: string, threadTs: string): Promise<SlackMessage[]>;
     post(credentials: SlackCredentials, channel: string, threadTs: string | null, text: string): Promise<SlackMessage>;
+    /** Ставит или снимает реакцию. Уже стоит или уже снята – не ошибка. */
+    react(credentials: SlackCredentials, channel: string, ts: string, name: string, on: boolean): Promise<void>;
+    reactions(credentials: SlackCredentials, channel: string, ts: string): Promise<readonly SlackReaction[]>;
+    /** Имена своих эмодзи воркспейса. */
+    customEmoji(credentials: SlackCredentials): Promise<readonly string[]>;
     user(credentials: SlackCredentials, user: string): Promise<SlackUser>;
     /** С префиксом: `#канал` или `@собеседник`. */
     channelName(credentials: SlackCredentials, channel: string): Promise<string>;
@@ -126,6 +133,8 @@ export interface ISlackApi {
 }
 
 const AUTH_ERRORS = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
+/** Реакция и так в нужном состоянии: например, первый запрос дошёл, а ответ на него потерялся. */
+const ALREADY_DONE = new Set(["already_reacted", "no_reaction"]);
 const HISTORY_LIMIT = 100;
 /** Аватары лежат на `slack-edge.com`, а у не загрузивших свой – на Gravatar. */
 const IMAGE_HOSTS = /(^|\.)(slack\.com|slack-edge\.com|gravatar\.com)$/;
@@ -179,6 +188,41 @@ export class SlackWebApi implements ISlackApi {
             }),
         );
         return { ...(response.message as SlackMessage | undefined), ts: response.ts ?? "" };
+    }
+
+    public async react(
+        credentials: SlackCredentials,
+        channel: string,
+        ts: string,
+        name: string,
+        on: boolean,
+    ): Promise<void> {
+        const { reactions } = this.client(credentials);
+        const reaction = { channel, timestamp: ts, name };
+        await this.call(on ? "reactions.add" : "reactions.remove", async () => {
+            try {
+                await (on ? reactions.add(reaction) : reactions.remove(reaction));
+            } catch (error) {
+                if (!(error instanceof WebAPIPlatformError && ALREADY_DONE.has(error.data.error))) throw error;
+            }
+        });
+    }
+
+    public async reactions(
+        credentials: SlackCredentials,
+        channel: string,
+        ts: string,
+    ): Promise<readonly SlackReaction[]> {
+        const response = await this.call("reactions.get", () =>
+            // `full` – иначе у частых реакций список поставивших обрезан, и себя в нём можно не найти.
+            this.client(credentials).reactions.get({ channel, timestamp: ts, full: true }),
+        );
+        return response.message?.reactions ?? [];
+    }
+
+    public async customEmoji(credentials: SlackCredentials): Promise<readonly string[]> {
+        const response = await this.call("emoji.list", () => this.client(credentials).emoji.list());
+        return Object.keys(response.emoji ?? {});
     }
 
     public async user(credentials: SlackCredentials, user: string): Promise<SlackUser> {

@@ -246,3 +246,14 @@ test("without a composer there is only the feed", async () => {
 
     expect(app.backend.screenToString()).not.toContain("Ответить");
 });
+
+test("a view that is not on the screen has nowhere to open the choice of a reaction", async () => {
+    daemon.slack.add("U2", "hi", null);
+    const client = await daemon.signIn();
+    const model = new ConversationModel(client, "C01", false);
+    const images = new ImageLoader(client, null);
+    const view = new ConversationView(model, { composer: false, hyperlinks: false }, images, daemon.clock);
+    await model.load();
+
+    expect(() => view.pickReaction()).not.toThrow();
+});

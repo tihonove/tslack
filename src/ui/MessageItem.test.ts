@@ -265,8 +265,8 @@ test("edited, reactions and replies follow the text", () => {
         message([text("hi")], {
             edited: true,
             reactions: [
-                { emoji: ":parrot:", count: 3, mine: true },
-                { emoji: "x", count: 1, mine: false },
+                { name: "parrot", emoji: ":parrot:", count: 3, mine: true },
+                { name: "x", emoji: "x", count: 1, mine: false },
             ],
             replyCount: 2,
         }),
@@ -391,4 +391,27 @@ test("the parts of one link are joined by an id computed from the address", () =
 
     expect(cell(5, 0).char).toContain("id=jsfaa8;");
     expect(other(5, 0).char).toContain("id=1989eiw;");
+});
+
+test("knows which reaction is drawn in a cell", () => {
+    const reactions = [
+        { name: "+1", emoji: "👍", count: 2, mine: true },
+        { name: "parrot", emoji: ":parrot:", count: 1, mine: false },
+    ];
+    const item = new MessageItem(message([text("hi")], { reactions }), FLAT, {} as unknown as ImageLoader, false);
+    const at = (x: number, y = 1): string | null => item.reactionAt(30, x, y);
+
+    // `     👍 2  :parrot: 1`
+    expect([4, 5, 6, 8, 9, 10, 11, 20, 21].map((x) => at(x))).toEqual([
+        null,
+        "+1",
+        "+1",
+        "+1",
+        null,
+        null,
+        "parrot",
+        "parrot",
+        null,
+    ]);
+    expect([at(5, 0), at(5, 2)]).toEqual([null, null]);
 });

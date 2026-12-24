@@ -1,3 +1,4 @@
+import { Point } from "@tuidom/core/common/geometryPromitives";
 import { InputElement } from "@tuidom/elements/inputbox/inputElement";
 import { VFlexElement, vflexFill, vflexFit } from "@tuidom/elements/layout/vFlexElement";
 import { TextLabelElement } from "@tuidom/elements/text/textLabelElement";
@@ -8,7 +9,8 @@ import type { Message } from "../protocol/Protocol.ts";
 import type { ConversationModel } from "./ConversationModel.ts";
 import type { ImageLoader } from "./ImageLoader.ts";
 import { MessageFeedElement } from "./MessageFeedElement.ts";
-import { MessageItem, messageLinks, type MessagePlace } from "./MessageItem.ts";
+import { GUTTER, MessageItem, messageLinks, type MessagePlace } from "./MessageItem.ts";
+import { ReactionPicker } from "./ReactionPicker.ts";
 
 export interface ConversationViewOptions {
     /** Показывать поле ответа. */
@@ -54,6 +56,9 @@ export class ConversationView extends VFlexElement {
             });
             this.addChild(this.input, { width: "fill", height: vflexFit() });
         }
+        this.feed.onItemClick = (id, x, y) => {
+            for (const item of this.items) if (item.id === id) this.toggleReaction(item, x, y);
+        };
         model.onChange(() => this.sync());
         images.onChange(() => this.feed.markDirty());
         this.sync();
@@ -61,8 +66,54 @@ export class ConversationView extends VFlexElement {
 
     /** Ссылки сообщения под курсором. */
     public get currentLinks(): readonly string[] {
-        const current = this.items.find(({ id }) => id === this.feed.cursorId);
-        return current === undefined ? [] : messageLinks(current.message.blocks);
+        return this.current === undefined ? [] : messageLinks(this.current.message.blocks);
+    }
+
+    /** Открывает выбор реакции для сообщения под курсором. У событий канала реакций нет. */
+    public pickReaction(): void {
+        const message = this.current?.message;
+        const layer = this.getOverlayLayer();
+        if (message?.kind !== "message" || layer === null) return;
+        const picker = new ReactionPicker(
+            message.reactions,
+            (query) => this.model.findEmoji(query),
+            (name, on) => {
+                session.close();
+                void this.model.react(message.ts, name, on);
+            },
+        );
+        const { x, y } = this.feed.globalPosition;
+        const { top, bottom } = this.feed.cursorRows;
+        const { width, height } = ReactionPicker.size;
+        // Под сообщением, а если там не хватает места – над ним: само сообщение остаётся видно.
+        const below = y + bottom + 1;
+        const session = layer.createSession(
+            picker,
+            new Point(
+                Math.max(0, Math.min(x + GUTTER, layer.layoutSize.width - width)),
+                below + height <= layer.layoutSize.height ? below : Math.max(0, y + top - height),
+            ),
+            {
+                visible: true,
+                restoreFocus: true,
+                closeOnEscape: true,
+                disposeOnClose: true,
+                pointerPolicy: "close-on-outside",
+            },
+        );
+        picker.input.focus();
+    }
+
+    /** Клик по реакции: присоединиться к ней или снять свою. */
+    private toggleReaction(item: MessageItem, x: number, y: number): void {
+        const clicked = item.reactionAt(this.feed.contentWidth, x, y);
+        for (const { name, mine } of item.message.reactions) {
+            if (name === clicked) void this.model.react(item.id, name, !mine);
+        }
+    }
+
+    private get current(): MessageItem | undefined {
+        return this.items.find(({ id }) => id === this.feed.cursorId);
     }
 
     private async submit(): Promise<void> {

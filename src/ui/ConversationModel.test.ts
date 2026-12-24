@@ -12,13 +12,15 @@ function message(ts: string, text: string): Message {
     return textMessage(ts, { id: "U1", name: "ada" }, text);
 }
 
-let listener: ((event: Events["conversation.message"]) => void) | null;
+type Listeners = { [Name in keyof Events]?: (event: Events[Name]) => void };
+
+let listeners: Listeners;
 let calls: [string, unknown][];
 let answer: () => unknown;
 let model: ConversationModel;
 
 beforeEach(() => {
-    listener = null;
+    listeners = {};
     calls = [];
     answer = () => ({ ref: REF, title: "#general", messages: [message("2.0", "two")] });
     const client = {
@@ -26,9 +28,9 @@ beforeEach(() => {
             calls.push([method, params]);
             return answer();
         },
-        on: (_event: string, added: typeof listener) => {
-            listener = added;
-            return () => (listener = null);
+        on: <Name extends keyof Events>(event: Name, added: Listeners[Name]) => {
+            listeners[event] = added;
+            return () => (listeners[event] = undefined);
         },
     };
     model = new ConversationModel(client as unknown as IDaemonClient, "C1", false);
@@ -57,9 +59,9 @@ test("puts new messages in order and replaces changed ones", async () => {
     const changed = vi.fn();
     model.onChange(changed);
 
-    listener?.({ ref: REF, message: message("10.0", "ten") });
-    listener?.({ ref: REF, message: message("1.0", "one") });
-    listener?.({ ref: REF, message: message("2.0", "two, edited") });
+    listeners["conversation.message"]?.({ ref: REF, message: message("10.0", "ten") });
+    listeners["conversation.message"]?.({ ref: REF, message: message("1.0", "one") });
+    listeners["conversation.message"]?.({ ref: REF, message: message("2.0", "two, edited") });
 
     expect(model.messages.map(plainText)).toEqual(["one", "two, edited", "ten"]);
     expect(changed).toHaveBeenCalledTimes(3);
@@ -67,10 +69,10 @@ test("puts new messages in order and replaces changed ones", async () => {
 
 test("ignores messages of other conversations and those before the snapshot", async () => {
     const changed = vi.fn();
-    listener?.({ ref: REF, message: message("1.0", "early") });
+    listeners["conversation.message"]?.({ ref: REF, message: message("1.0", "early") });
     await model.load();
     model.onChange(changed);
-    listener?.({ ref: { channel: "C1", threadTs: "2.0" }, message: message("3.0", "thread") });
+    listeners["conversation.message"]?.({ ref: { channel: "C1", threadTs: "2.0" }, message: message("3.0", "thread") });
 
     expect(model.messages.map(plainText)).toEqual(["two"]);
     expect(changed).not.toHaveBeenCalled();
@@ -119,7 +121,7 @@ test("send tells whether the message has gone", async () => {
 
 test("dispose unsubscribes and closes the conversation, if it was opened", async () => {
     model.dispose();
-    expect(listener).toBeNull();
+    expect(Object.values(listeners)).toEqual([undefined, undefined]);
     expect(calls).toEqual([]);
 
     await model.load();
@@ -129,4 +131,56 @@ test("dispose unsubscribes and closes the conversation, if it was opened", async
     model.dispose();
 
     expect(calls.at(-1)).toEqual(["conversation.close", { ref: REF }]);
+});
+
+test("reactions replace those of their message only", async () => {
+    answer = () => ({ ref: REF, title: "#general", messages: [message("1.0", "one"), message("2.0", "two")] });
+    const reactions = [{ name: "+1", emoji: "👍", count: 1, mine: true }];
+    const changed = vi.fn();
+    listeners["conversation.reactions"]?.({ ref: REF, ts: "1.0", reactions });
+    await model.load();
+    model.onChange(changed);
+
+    listeners["conversation.reactions"]?.({ ref: { channel: "C2", threadTs: null }, ts: "1.0", reactions });
+    expect(changed).not.toHaveBeenCalled();
+    listeners["conversation.reactions"]?.({ ref: REF, ts: "1.0", reactions });
+
+    expect(model.messages).toEqual([{ ...message("1.0", "one"), reactions }, message("2.0", "two")]);
+    expect(changed).toHaveBeenCalledTimes(1);
+});
+
+test("a reaction goes to the daemon, its failure is shown", async () => {
+    await model.react("2.0", "tada", true);
+    expect(calls).toEqual([]);
+    await model.load();
+    const changed = vi.fn();
+    model.onChange(changed);
+
+    await model.react("2.0", "tada", true);
+    expect(calls.at(-1)).toEqual(["conversation.react", { ref: REF, ts: "2.0", name: "tada", on: true }]);
+    answer = () => {
+        throw new RpcError("slack_error", "нельзя");
+    };
+    await model.react("2.0", "tada", false);
+
+    expect(model.error).toBe("нельзя");
+    expect(changed).toHaveBeenCalledTimes(2);
+});
+
+test("emoji are found by the daemon; without it nothing is found and the error is shown", async () => {
+    const found = [{ name: "tada", emoji: "🎉" }];
+    const changed = vi.fn();
+    model.onChange(changed);
+    answer = () => found;
+
+    expect(await model.findEmoji("ta")).toEqual(found);
+    expect(calls).toEqual([["emoji.find", { query: "ta" }]]);
+    expect(changed).not.toHaveBeenCalled();
+
+    answer = () => {
+        throw new RpcError("disconnected", "демона нет");
+    };
+    expect(await model.findEmoji("ta")).toEqual([]);
+    expect(model.error).toBe("демона нет");
+    expect(changed).toHaveBeenCalledTimes(1);
 });

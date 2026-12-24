@@ -41,6 +41,9 @@ const LONG_ITEM_STEP = 3;
  * Сообщения – не элементы дерева: `tuidom` требует, чтобы ребёнок помещался внутри родителя.
  */
 export class MessageFeedElement extends ScrollableElement {
+    /** Клик по сообщению; координаты – в клетках от его левого верхнего угла. */
+    public onItemClick: ((id: string, x: number, y: number) => void) | null = null;
+
     private items: readonly FeedItem[] = [];
     /** Верх каждого сообщения; посчитано для ширины `measuredWidth`. */
     // Stryker disable next-line ArrayDeclaration: первая же раскладка считает заново
@@ -71,6 +74,14 @@ export class MessageFeedElement extends ScrollableElement {
     /** id сообщения под курсором. */
     public get cursorId(): string | null {
         return this.cursor;
+    }
+
+    /** Первая и последняя строки сообщения под курсором – видимые, в координатах ленты. */
+    public get cursorRows(): { readonly top: number; readonly bottom: number } {
+        const index = this.items.findIndex(({ id }) => id === this.cursor);
+        const onScreen = (line: number): number =>
+            Math.max(0, Math.min(this.viewportHeight - 1, line - this.scrollTop));
+        return { top: onScreen(this.top(index)), bottom: onScreen(this.top(index + 1) - 1) };
     }
 
     /** Заменяет сообщения. Курсор, стоявший на последнем, переходит на новое последнее. */
@@ -181,7 +192,10 @@ export class MessageFeedElement extends ScrollableElement {
 
     private handleClick(event: TUIMouseEvent): void {
         const index = this.indexAt(event.localY);
-        if (event.button === "left" && index !== -1) this.moveCursor(index);
+        const item = this.items[index];
+        if (event.button !== "left" || item === undefined) return;
+        this.moveCursor(index);
+        this.onItemClick?.(item.id, event.localX, this.scrollTop + event.localY - this.top(index));
     }
 
     private pointAt(y: number | null): void {

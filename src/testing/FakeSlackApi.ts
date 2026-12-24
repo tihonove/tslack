@@ -1,4 +1,11 @@
-import type { ISlackApi, SlackCredentials, SlackIdentity, SlackMessage, SlackUser } from "../daemon/slack/SlackApi.ts";
+import type {
+    ISlackApi,
+    SlackCredentials,
+    SlackIdentity,
+    SlackMessage,
+    SlackReaction,
+    SlackUser,
+} from "../daemon/slack/SlackApi.ts";
 import { RpcError } from "../protocol/Protocol.ts";
 
 /** Slack в памяти: один канал `C01`, имена пользователей и флаг «токен не принят». */
@@ -9,6 +16,8 @@ export class FakeSlackApi implements ISlackApi {
     public readonly avatars = new Map<string, string>();
     /** Содержимое картинок по адресу. Других демон скачать не может. */
     public readonly images = new Map<string, Buffer>();
+    /** Свои эмодзи воркспейса; `null` – список закрыт организацией. */
+    public emoji: string[] | null = [];
     /** Каждый запрос отвечает как Slack с недействительным токеном. */
     public rejectsToken = false;
     /** Код ошибки, которой отвечает каждый запрос. */
@@ -38,6 +47,41 @@ export class FakeSlackApi implements ISlackApi {
     ): Promise<SlackMessage> {
         this.check();
         return this.add("U1", text, threadTs);
+    }
+
+    public async react(
+        _credentials: SlackCredentials,
+        _channel: string,
+        ts: string,
+        name: string,
+        on: boolean,
+    ): Promise<void> {
+        const present = (await this.reactions(_credentials, _channel, ts)) as Required<SlackReaction>[];
+        const users = new Map(present.map((reaction) => [reaction.name, new Set(reaction.users)]));
+        if (on) users.set(name, new Set([...(users.get(name) ?? []), "U1"]));
+        else users.get(name)?.delete("U1");
+        const index = this.messages.findIndex((message) => message.ts === ts);
+        this.messages[index] = {
+            ...this.messages[index],
+            reactions: [...users]
+                .filter(([, reacted]) => reacted.size > 0)
+                .map(([key, reacted]) => ({ name: key, users: [...reacted], count: reacted.size })),
+        };
+    }
+
+    public async reactions(
+        _credentials: SlackCredentials,
+        _channel: string,
+        ts: string,
+    ): Promise<readonly SlackReaction[]> {
+        this.check();
+        return this.messages.find((message) => message.ts === ts)?.reactions ?? [];
+    }
+
+    public async customEmoji(): Promise<readonly string[]> {
+        this.check();
+        if (this.emoji === null) throw new RpcError("slack_error", "Slack ответил ошибкой");
+        return this.emoji;
     }
 
     public async user(_credentials: SlackCredentials, user: string): Promise<SlackUser> {

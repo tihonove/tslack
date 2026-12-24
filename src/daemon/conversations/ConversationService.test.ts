@@ -74,9 +74,9 @@ test("tells what happened to a message: edited, reactions, the author's picture"
             blocks: [],
             edited: true,
             reactions: [
-                { emoji: "👍", count: 2, mine: true },
-                { emoji: ":party-parrot:", count: 1, mine: false },
-                { emoji: "::", count: 0, mine: false },
+                { name: "+1", emoji: "👍", count: 2, mine: true },
+                { name: "party-parrot", emoji: ":party-parrot:", count: 1, mine: false },
+                { name: "", emoji: "::", count: 0, mine: false },
             ],
             replyCount: 0,
         },
@@ -202,5 +202,41 @@ test.each([
     await expect(client.call("conversation.open", { target, thread: true })).rejects.toMatchObject({
         code: "bad_target",
         message,
+    });
+});
+
+test("a reaction is put and taken back; the channel and the thread of the message learn about it", async () => {
+    const root = daemon.slack.add("U2", "root", null).ts ?? "";
+    daemon.slack.messages[0] = { ...daemon.slack.messages[0], reactions: [{ name: "+1", count: 1, users: ["U2"] }] };
+    const reply = daemon.slack.add("U2", "reply", root).ts ?? "";
+    const events: Events["conversation.reactions"][] = [];
+    client.on("conversation.reactions", (event) => events.push(event));
+    await client.call("conversation.open", { target: "C01", thread: false });
+    const inThread = { channel: "C01", threadTs: root };
+    await client.call("conversation.open", {
+        target: `https://fake.slack.com/archives/C01/p${root.replace(".", "")}`,
+        thread: true,
+    });
+
+    expect(await client.call("conversation.react", { ref: CHANNEL, ts: root, name: "+1", on: true })).toBeNull();
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    const both = [{ name: "+1", emoji: "👍", count: 2, mine: true }];
+    expect(events).toEqual([
+        { ref: CHANNEL, ts: root, reactions: both },
+        { ref: inThread, ts: root, reactions: both },
+    ]);
+
+    await client.call("conversation.react", { ref: inThread, ts: root, name: "+1", on: false });
+    await client.call("conversation.react", { ref: inThread, ts: reply, name: "tada", on: true });
+    await vi.waitFor(() => expect(events).toHaveLength(6));
+    expect(events[3]).toEqual({
+        ref: inThread,
+        ts: root,
+        reactions: [{ name: "+1", emoji: "👍", count: 1, mine: false }],
+    });
+    expect(events[5]).toEqual({
+        ref: inThread,
+        ts: reply,
+        reactions: [{ name: "tada", emoji: "🎉", count: 1, mine: true }],
     });
 });

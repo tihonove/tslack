@@ -8,7 +8,11 @@ import { Log } from "../Log.ts";
 
 import { type SlackCredentials, SlackWebApi } from "./SlackApi.ts";
 
-const BROWSER: SlackCredentials = { token: "xoxc-fake-ada", cookie: "xoxd-fake-ada", userAgent: "TestBrowser/1.0" };
+const BROWSER: SlackCredentials = {
+    token: "xoxc-fake-ada",
+    cookie: "xoxd-fake-ada",
+    userAgent: "TestBrowser/1.0",
+};
 const APP: SlackCredentials = { token: "xoxp-fake-ada", cookie: null, userAgent: null };
 
 let slack: FakeSlackServer;
@@ -43,7 +47,13 @@ test("a browser session is sent with its cookie and user agent", async () => {
     expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
 
     expect(slack.requests).toEqual([
-        { method: "auth.test", token: "xoxc-fake-ada", cookie: "xoxd-fake-ada", userAgent: "TestBrowser/1.0" },
+        {
+            method: "auth.test",
+            token: "xoxc-fake-ada",
+            cookie: "xoxd-fake-ada",
+            userAgent: "TestBrowser/1.0",
+            body: "",
+        },
     ]);
     expect(log()).toEqual(["slack auth.test ok 0ms"]);
 });
@@ -57,6 +67,7 @@ test("an application token goes without a cookie, under the library's own user a
             token: "xoxp-fake-ada",
             cookie: null,
             userAgent: expect.stringContaining("slack") as string,
+            body: "",
         },
     ]);
 });
@@ -321,4 +332,54 @@ test("twenty megabytes are still fine; answers without a type or a body are refu
     expect((await api.download(BROWSER, url)).toString()).toBe("x");
     await expect(api.download(BROWSER, url)).rejects.toThrow("not an image");
     await expect(api.download(BROWSER, url)).rejects.toThrow("http 500");
+});
+
+test("puts and removes a reaction; what is already so is not an error", async () => {
+    const ts = await slack.post("grace", "ship it?");
+    const reactions = async (): Promise<unknown[]> =>
+        (await api.reactions(BROWSER, slack.general, ts)).map(({ name, count }) => [name, count]);
+
+    await api.react(BROWSER, slack.general, ts, "tada", true);
+    await api.react(BROWSER, slack.general, ts, "tada", true);
+    expect(await reactions()).toEqual([["tada", 1]]);
+    await api.react(BROWSER, slack.general, ts, "tada", false);
+    await api.react(BROWSER, slack.general, ts, "tada", false);
+    expect(await reactions()).toEqual([]);
+
+    expect(log()).toEqual([
+        "slack reactions.add ok 0ms",
+        "slack reactions.add ok 0ms",
+        "slack reactions.get ok 0ms",
+        "slack reactions.remove ok 0ms",
+        "slack reactions.remove ok 0ms",
+        "slack reactions.get ok 0ms",
+    ]);
+});
+
+test("a reaction Slack refuses is an error", async () => {
+    await expect(api.react(BROWSER, slack.general, "1.1", "tada", true)).rejects.toMatchObject({
+        code: "slack_error",
+        message: "Slack ответил на reactions.add ошибкой message_not_found",
+    });
+    slack.revoke("xoxc-fake-ada");
+    await expect(api.react(BROWSER, slack.general, "1.1", "tada", true)).rejects.toMatchObject({
+        code: "auth_expired",
+    });
+});
+
+test("asks for everyone who reacted, not for the first of them", async () => {
+    await api.reactions(BROWSER, slack.general, await slack.post("ada", "x"));
+
+    expect(slack.requests.at(-1)?.body).toContain("full=true");
+});
+
+test("knows the emoji of the workspace", async () => {
+    slack.emoji.push("shipit", "party-parrot");
+
+    expect(await api.customEmoji(BROWSER)).toEqual(["shipit", "party-parrot"]);
+    slack.fail({ kind: "answer", body: { ok: true } });
+    expect(await api.customEmoji(BROWSER)).toEqual([]);
+    slack.fail({ kind: "answer", body: { ok: true } });
+    expect(await api.reactions(BROWSER, slack.general, "1.1")).toEqual([]);
+    expect(log()[0]).toBe("slack emoji.list ok 0ms");
 });

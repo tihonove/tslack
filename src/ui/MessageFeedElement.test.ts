@@ -416,3 +416,38 @@ test("moving the mouse within one message redraws nothing", () => {
     mouse("move", "none", 3);
     expect(paints).toBe(1);
 });
+
+test("a left click tells which cell of the message was hit", () => {
+    const clicks: unknown[] = [];
+    show(item("a", 3), item("b", 3));
+    click(0);
+    feed.onItemClick = (...args) => clicks.push(args);
+
+    click(0);
+    click(2);
+    click(2, "right");
+
+    // Мышь теста стоит во втором столбце.
+    expect(clicks).toEqual([
+        ["a", 0, 2],
+        ["b", 0, 1],
+    ]);
+});
+
+test("tells the visible rows of the message under the cursor", () => {
+    show(item("a", 3), item("b", 2), item("c", 9));
+    expect(feed.cursorRows).toEqual({ top: 0, bottom: 3 });
+
+    press("Home");
+    expect(feed.cursorRows).toEqual({ top: 0, bottom: 2 });
+    press("ArrowDown");
+    expect(feed.cursorRows).toEqual({ top: 2, bottom: 3 });
+    press("End");
+    mouse("scroll-up", "none", 0);
+    expect(feed.cursorRows).toEqual({ top: 0, bottom: 3 });
+    mouse("scroll-up", "none", 0);
+    mouse("scroll-up", "none", 0);
+    mouse("scroll-up", "none", 0);
+    // Курсор уехал за нижний край.
+    expect(feed.cursorRows).toEqual({ top: 3, bottom: 3 });
+});

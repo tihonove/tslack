@@ -9,6 +9,8 @@ export interface GlyphStyle {
     readonly fg?: StyleColor;
     readonly bg?: StyleColor;
     readonly url?: string;
+    /** Символ принадлежит реакции с этим именем. */
+    readonly reaction?: string;
 }
 
 /** Один символ на экране. */

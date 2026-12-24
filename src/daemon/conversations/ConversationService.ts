@@ -1,11 +1,18 @@
 import { token } from "../../di/Container.ts";
-import type { ConversationRef, ConversationSnapshot, Message, MessageAuthor } from "../../protocol/Protocol.ts";
+import type {
+    ConversationRef,
+    ConversationSnapshot,
+    Message,
+    MessageAuthor,
+    Reaction,
+} from "../../protocol/Protocol.ts";
 import { AuthService, AuthServiceDIToken } from "../auth/AuthService.ts";
 import {
     type ISlackApi,
     SlackApiDIToken,
     type SlackCredentials,
     type SlackMessage,
+    type SlackReaction,
     type SlackUser,
 } from "../slack/SlackApi.ts";
 
@@ -17,6 +24,8 @@ import { parseTarget } from "./SlackFormat.ts";
 /** Сообщения, которые Slack пишет сам: вход в канал, смена темы, закреплённое сообщение. */
 const SYSTEM_SUBTYPES = /^(channel|group)_|^(pinned_item|bot_add|bot_remove|reminder_add|tombstone)$/;
 
+export type ReactionsListener = (ref: ConversationRef, ts: string, reactions: readonly Reaction[]) => void;
+
 export class ConversationService {
     public static dependencies = [AuthServiceDIToken, SlackApiDIToken] as const;
 
@@ -26,6 +35,7 @@ export class ConversationService {
     private readonly channelNames = new Map<string, Promise<string>>();
     private myId: Promise<string> | null = null;
     private readonly listeners = new Set<(ref: ConversationRef, message: Message) => void>();
+    private readonly reactionsListeners = new Set<ReactionsListener>();
 
     public constructor(auth: AuthService, slack: ISlackApi) {
         this.auth = auth;
@@ -39,6 +49,11 @@ export class ConversationService {
 
     public onMessage(listener: (ref: ConversationRef, message: Message) => void): void {
         this.listeners.add(listener);
+    }
+
+    /** Сообщение с ответами видно и в канале, и в треде: событие приходит для каждой ленты. */
+    public onReactions(listener: ReactionsListener): void {
+        this.reactionsListeners.add(listener);
     }
 
     public async open(target: string, thread: boolean): Promise<ConversationSnapshot> {
@@ -66,19 +81,34 @@ export class ConversationService {
         return message;
     }
 
+    public async react({ channel, threadTs }: ConversationRef, ts: string, name: string, on: boolean): Promise<void> {
+        const reactions = await this.auth.withCredentials(async (credentials) => {
+            await this.slack.react(credentials, channel, ts, name, on);
+            const [raw, myId] = await Promise.all([
+                this.slack.reactions(credentials, channel, ts),
+                this.me(credentials),
+            ]);
+            return toReactions(raw, myId);
+        });
+        for (const listener of this.reactionsListeners) {
+            listener({ channel, threadTs: null }, ts, reactions);
+            listener({ channel, threadTs: threadTs ?? ts }, ts, reactions);
+        }
+    }
+
     private async toMessage(credentials: SlackCredentials, raw: SlackMessage): Promise<Message> {
-        const [author, context] = await Promise.all([this.author(credentials, raw), this.context(credentials, raw)]);
+        const [author, context, myId] = await Promise.all([
+            this.author(credentials, raw),
+            this.context(credentials, raw),
+            this.me(credentials),
+        ]);
         return {
             ts: raw.ts ?? "",
             kind: SYSTEM_SUBTYPES.test(String(raw.subtype)) ? "system" : "message",
             author,
             blocks: messageBlocks(raw, context),
             edited: raw.edited !== undefined,
-            reactions: (raw.reactions ?? []).map(({ name = "", count = 0, users }) => ({
-                emoji: emojiText(name),
-                count,
-                mine: users?.some((user) => context.isMe(user)) === true,
-            })),
+            reactions: toReactions(raw.reactions ?? [], myId),
             replyCount: raw.reply_count ?? 0,
         };
     }
@@ -152,6 +182,15 @@ export class ConversationService {
         );
         return this.myId;
     }
+}
+
+function toReactions(raw: readonly SlackReaction[], myId: string): Reaction[] {
+    return raw.map(({ name = "", count = 0, users }) => ({
+        name,
+        emoji: emojiText(name),
+        count,
+        mine: users?.includes(myId) === true,
+    }));
 }
 
 function remember<T>(known: Map<string, Promise<T>>, id: string, ask: () => Promise<T>): Promise<T> {

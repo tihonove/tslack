@@ -1,3 +1,4 @@
+import { Size } from "@tuidom/core/common/geometryPromitives";
 import { expectScreen, screen } from "@tuidom/testing/expectScreen";
 import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -56,7 +57,7 @@ test("shows the title, the conversation, the composer and the hints", async () =
 
 
             Ответить…
-             Tab – лента/ответ · Enter – отправить · y – скопировать ссы
+             Tab – лента/ответ · e – реакция · y – скопировать ссылку ·
         `,
     );
     expect(host.app?.focusManager?.activeElement?.constructor.name).toBe("MessageFeedElement");
@@ -269,3 +270,192 @@ test.each(["stdin", "stdout"] as const)("refuses to run without a terminal on %s
 });
 
 test.todo("the window reconnects to a restarted daemon by itself");
+
+function type(...keys: string[]): void {
+    for (const key of keys) host.backend.sendKey(key);
+}
+
+function lines(): string[] {
+    return host.backend
+        .screenToString()
+        .split("\n")
+        .map((line) => line.trimEnd());
+}
+
+function click(x: number, y: number): void {
+    for (const action of ["press", "release"] as const) {
+        host.backend.simulateMouse({
+            kind: "mouse",
+            button: "left",
+            action,
+            x: x + 1,
+            y: y + 1,
+            shiftKey: false,
+            altKey: false,
+            ctrlKey: false,
+            raw: "",
+        });
+    }
+}
+
+test("e finds an emoji by name and puts it on the message under the cursor, e again takes it back", async () => {
+    daemon.slack.add("U2", "ship it?", null);
+    const closed = run();
+    await shows("ship it?");
+
+    type("e");
+    await shows(":heart:");
+    type("r", "o", "c", "k", "e");
+    await shows(":rocket:");
+    type("Enter");
+    await shows("🚀");
+    expect(daemon.slack.messages[0]?.reactions).toEqual([{ name: "rocket", users: ["U1"], count: 1 }]);
+    expect(lines().join()).not.toContain(":rocket:");
+
+    type("e");
+    await shows("1 ✓");
+    type("Enter");
+    await vi.waitFor(() => expect(daemon.slack.messages[0]?.reactions).toEqual([]));
+    await vi.waitFor(() => expect(lines().join()).not.toContain("🚀"));
+
+    type("q");
+    await closed;
+});
+
+test("Escape closes the choice and leaves everything as it was", async () => {
+    daemon.slack.add("U2", "ship it?", null);
+    const closed = run();
+    await shows("ship it?");
+
+    type("e");
+    await shows(":heart:");
+    type("Escape");
+    expect(lines().join()).not.toContain(":heart:");
+    expect(daemon.slack.messages[0]?.reactions).toBeUndefined();
+
+    type("q");
+    await closed;
+});
+
+test("the choice opens under the message or, without room there, above it", async () => {
+    host.backend.resize(new Size(60, 20));
+    daemon.slack.add("U2", "first", null);
+    for (const index of [1, 2, 3, 4]) daemon.slack.add("U2", `line\nline\nline ${index}`, null);
+    const closed = run();
+    await shows("line 4");
+    const row = (text: string): number => lines().findIndex((line) => line.includes(text));
+
+    type("e");
+    await shows(":heart:");
+    expect(row("Реакция")).toBe(row("line 4") - 2 - 9);
+    expect(lines()[row("Реакция")]?.indexOf("Реакция")).toBe(5);
+    type("Escape", "Home");
+    const first = row("first");
+    type("e");
+    await shows(":heart:");
+    expect(row("Реакция")).toBe(first + 1);
+
+    type("Escape", "q");
+    await closed;
+});
+
+test("the choice opens under the message even if it only just fits", async () => {
+    host.backend.resize(new Size(60, 14));
+    daemon.slack.add("U2", "first", null);
+    const closed = run();
+    await shows("first");
+
+    type("e");
+    await shows(":heart:");
+
+    expect(lines()[4]).toContain("first");
+    expect(lines()[5]).toContain("Реакция");
+    type("Escape", "q");
+    await closed;
+});
+
+test("a click outside closes the choice, nothing of it is left", async () => {
+    daemon.slack.add("U2", "first", null);
+    const closed = run();
+    await shows("first");
+    type("e");
+    await shows(":heart:");
+
+    click(55, 5);
+
+    expect(lines().join()).not.toContain(":heart:");
+    expect(host.app?.root?.getOverlayLayer()?.getItems()).toEqual([]);
+    type("q");
+    await closed;
+});
+
+test("with no messages there is nothing to react to", async () => {
+    const closed = run();
+    await shows("Сообщений нет");
+
+    type("e");
+    expect(lines().join()).not.toContain("Реакция");
+
+    type("q");
+    await closed;
+});
+
+test("in a small window the choice stays inside it", async () => {
+    host.backend.resize(new Size(38, 8));
+    daemon.slack.add("U2", "first", null);
+    const closed = run();
+    await shows("first");
+
+    type("e");
+    await shows(":heart:");
+
+    expect(lines()[0]?.indexOf("Реакция")).toBe(2);
+    type("Escape", "q");
+    await closed;
+});
+
+test("an event of the channel takes no reactions", async () => {
+    daemon.slack.messages.push({ ts: "1700000000.0", user: "U1", text: "joined", subtype: "channel_join" });
+    const closed = run();
+    await shows("joined");
+
+    type("e");
+    await client.call("auth.status", {});
+    expect(lines().join()).not.toContain("Реакция");
+
+    type("q");
+    await closed;
+});
+
+test("a click on a reaction joins it, another click leaves, a click on the text does neither", async () => {
+    daemon.slack.messages.push({
+        ts: "1700000000.0",
+        user: "U2",
+        text: "ship it?",
+        reactions: [
+            { name: "tada", count: 1, users: ["U2"] },
+            { name: "rocket", count: 1, users: ["U2"] },
+        ],
+    });
+    daemon.slack.messages.push({ ...daemon.slack.messages[0], ts: "1700001000.0" });
+    const closed = run();
+    await shows("🎉");
+    const y = lines().findIndex((line) => line.includes("🎉"));
+
+    click(5, y);
+    await vi.waitFor(() => expect(lines()[y]).toMatch(/🎉\s+2\s+🚀\s+1$/));
+    click(5, y);
+    await vi.waitFor(() => expect(lines()[y]).toMatch(/🎉\s+1\s+🚀\s+1$/));
+    click(5, y - 1);
+    click(30, y);
+    await client.call("auth.status", {});
+    expect(daemon.log.match(/conversation\.react ok/g)).toHaveLength(2);
+    // Такие же реакции есть у соседнего сообщения: его клик не касается.
+    expect(daemon.slack.messages.map(({ reactions }) => reactions?.map(({ count }) => count))).toEqual([
+        [1, 1],
+        [1, 1],
+    ]);
+
+    type("q");
+    await closed;
+});

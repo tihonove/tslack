@@ -29,7 +29,8 @@ interface Line {
 
 /** Клетка вдвое выше своей ширины, так что 4×2 – квадрат. */
 const AVATAR: CellBox = { columns: 4, rows: 2 };
-const GUTTER = AVATAR.columns + 1;
+/** Ширина колонки с аватаром: содержимое начинается за ней. */
+export const GUTTER = AVATAR.columns + 1;
 const IMAGE_MAX: CellBox = { columns: 60, rows: 10 };
 /** Размер клетки в пикселях, от которого считается естественный размер картинки. */
 const CELL_PIXELS = { width: 10, height: 20 };
@@ -87,6 +88,13 @@ export class MessageItem implements FeedItem {
             }
         }
         if (this.hasHeader) this.paintAvatar(context, bodyTop, palette);
+    }
+
+    /** Имя реакции, нарисованной в этой клетке. */
+    public reactionAt(width: number, x: number, y: number): string | null {
+        let right = 0;
+        const glyph = this.layout(width).lines[y]?.glyphs.find((candidate) => (right += candidate.width) > x);
+        return glyph?.style.reaction ?? null;
     }
 
     private get hasHeader(): boolean {
@@ -212,8 +220,11 @@ function plainGlyphs(block: MessageBlock): Glyph[] {
 
 function footerGlyphs({ reactions, replyCount }: Message): Glyph[] {
     // Неразрывный пробел: счётчик не отрывается от своей реакции.
-    const chips = reactions.map(({ emoji, count, mine }) =>
-        glyphs(`${emoji}\u00A0${count}`, mine ? { flags: StyleFlags.Bold, fg: "textLink.foreground" } : {}),
+    const chips = reactions.map(({ name, emoji, count, mine }) =>
+        glyphs(`${emoji}\u00A0${count}`, {
+            reaction: name,
+            ...(mine ? { flags: StyleFlags.Bold, fg: "textLink.foreground" } : {}),
+        }),
     );
     if (replyCount > 0) {
         chips.push(glyphs(`↳\u00A0${replyCount}\u00A0${replies(replyCount)}`, { fg: "textLink.foreground" }));

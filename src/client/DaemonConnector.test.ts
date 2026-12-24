@@ -16,7 +16,7 @@ test("connects to the running daemon", async () => {
 
     const client = await new DaemonConnector(daemon.home, new SystemClock()).connect();
 
-    expect(await client.call("hello", { protocol: 2 })).toEqual({ protocol: 2, pid: process.pid });
+    expect(await client.call("hello", { protocol: 3 })).toEqual({ protocol: 3, pid: process.pid });
     client.close();
 });
 
@@ -27,11 +27,11 @@ test("starts a detached daemon in the same data directory when there is none", a
     const connector = new DaemonConnector(home, new SystemClock());
 
     const client = await connector.connect();
-    const { pid } = await client.call("hello", { protocol: 2 });
+    const { pid } = await client.call("hello", { protocol: 3 });
     // Своя группа процессов: Ctrl+C в терминале клиента демона не заденет.
     expect(process.kill(-pid, 0)).toBe(true);
     const second = await connector.connect();
-    const samePid = (await second.call("hello", { protocol: 2 })).pid;
+    const samePid = (await second.call("hello", { protocol: 3 })).pid;
     await client.call("daemon.stop", {});
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"), 5000);
 
@@ -63,7 +63,7 @@ test("refuses a daemon that speaks another protocol", async () => {
     let closed = false;
     const server = createServer((socket) => {
         const lines = new JsonLines(socket, (frame) => {
-            expect(frame).toEqual({ id: 1, method: "hello", params: { protocol: 2 } });
+            expect(frame).toEqual({ id: 1, method: "hello", params: { protocol: 3 } });
             lines.send({ id: 1, result: { protocol: 99, pid: 1 } });
         });
         socket.on("close", () => (closed = true));
@@ -72,7 +72,7 @@ test("refuses a daemon that speaks another protocol", async () => {
 
     await expect(new DaemonConnector(home, new SystemClock()).connect()).rejects.toMatchObject({
         code: "protocol_mismatch",
-        message: "Демон говорит на протоколе 99, клиент – на 2. Перезапусти демон: tslack daemon stop",
+        message: "Демон говорит на протоколе 99, клиент – на 3. Перезапусти демон: tslack daemon stop",
     });
 
     await vi.waitFor(() => expect(closed).toBe(true));

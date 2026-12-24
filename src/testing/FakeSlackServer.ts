@@ -20,6 +20,7 @@ export interface SlackRequest {
     readonly token: string | null;
     readonly cookie: string | null;
     readonly userAgent: string;
+    readonly body: string;
 }
 
 interface PlannedFault {
@@ -37,7 +38,16 @@ interface Account {
 
 export type SlackResponse = Record<string, unknown> & { readonly ok: boolean };
 
-const SCOPES = ["chat:write", "channels:read", "channels:history", "channels:join", "users:read", "team:read"];
+const SCOPES = [
+    "chat:write",
+    "channels:read",
+    "channels:history",
+    "channels:join",
+    "users:read",
+    "team:read",
+    "reactions:read",
+    "reactions:write",
+];
 
 /**
  * Поддельный Slack: эмулятор Web API и прослойка с тем, чего в нём нет, – вход по куке, отозванные токены,
@@ -51,6 +61,8 @@ export class FakeSlackServer implements AsyncDisposable {
     public readonly images = new Map<string, Buffer>();
     /** Аватары по имени пользователя: чего эмулятор не хранит, прослойка подмешивает в его ответы. */
     public readonly avatars = new Map<string, string>();
+    /** Имена своих эмодзи воркспейса. */
+    public readonly emoji: string[] = [];
     /** Поля сообщений по `ts`, поверх того, что отдал эмулятор. */
     public readonly extras = new Map<string, object>();
     /** id канала `#general`. */
@@ -195,7 +207,13 @@ export class FakeSlackServer implements AsyncDisposable {
         const method = pathname.replace("/api/", "");
         const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
         const cookie = /(?:^|;\s*)d=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? null;
-        this.requests.push({ method, token, cookie, userAgent: String(request.headers["user-agent"]) });
+        this.requests.push({
+            method,
+            token,
+            cookie,
+            userAgent: String(request.headers["user-agent"]),
+            body: Buffer.concat(chunks).toString(),
+        });
 
         if (pathname.startsWith("/files/")) {
             const image = this.images.get(pathname.slice("/files/".length));
@@ -248,6 +266,9 @@ export class FakeSlackServer implements AsyncDisposable {
             const path = `/rtm?ticket=${randomUUID()}`;
             this.tickets.add(path);
             return { ok: true, url: `${this.origin.replace("http", "ws")}${path}` };
+        }
+        if (method === "emoji.list") {
+            return { ok: true, emoji: Object.fromEntries(this.emoji.map((name) => [name, this.imageUrl(name)])) };
         }
         return this.enrich(await this.forward(method, account.emulatorToken, contentType, body));
     }
