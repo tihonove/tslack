@@ -5,7 +5,12 @@ export class Log {
     public static dependencies = [] as const;
 
     public write(message: string): void {
-        process.stderr.write(`${new Date().toISOString()} ${message}\n`);
+        const now = new Date();
+        // В терминале хватает местного времени; в файле фонового демона нужна и дата.
+        const stamp = process.stderr.isTTY
+            ? `${now.toLocaleTimeString("ru-RU")}.${String(now.getMilliseconds()).padStart(3, "0")}`
+            : now.toISOString();
+        process.stderr.write(`${stamp} ${message}\n`);
     }
 }
 

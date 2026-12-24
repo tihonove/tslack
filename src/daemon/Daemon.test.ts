@@ -103,6 +103,9 @@ test("a reply sent from one window reaches another window with the same thread",
     });
     expect(sent).toEqual({ ts: "1700000002.000100", author: "ada", text: "Fixed", replyCount: 0 });
     expect(await received).toEqual({ ref: { channel: "C01", threadTs: "1700000000.000100" }, message: sent });
+    expect(daemon.logLines.join("\n")).toMatch(/#1 conversation\.send ok \d+ms/);
+    expect(daemon.logLines.join("\n")).toContain("event conversation.message → #1 #2");
+    expect(daemon.logLines.join("\n")).not.toMatch(/Fixed|Deploy is stuck/);
 });
 
 test("a token rejected by Slack marks the session expired and never reaches the log", async () => {

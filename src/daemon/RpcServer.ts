@@ -14,10 +14,12 @@ export type RpcHandler<M extends keyof Methods> = (
 export class RpcConnection {
     /** Темы, события которых получает это соединение. */
     public readonly topics = new Set<string>();
+    public readonly id: number;
     private readonly socket: Socket;
     private readonly lines: JsonLines;
 
-    public constructor(socket: Socket, onFrame: (frame: Frame, connection: RpcConnection) => void) {
+    public constructor(id: number, socket: Socket, onFrame: (frame: Frame, connection: RpcConnection) => void) {
+        this.id = id;
         this.socket = socket;
         this.lines = new JsonLines(socket, (frame) => {
             onFrame(frame, this);
@@ -45,6 +47,7 @@ export class RpcServer {
     private readonly connections = new Set<RpcConnection>();
     private server: Server | null = null;
     private socketPath: string | null = null;
+    private nextConnectionId = 1;
 
     public constructor(log: Log) {
         this.log = log;
@@ -56,11 +59,11 @@ export class RpcServer {
 
     /** Без темы событие получают все соединения, с темой – только подписанные на неё. */
     public emit<E extends keyof Events>(event: E, params: Events[E], topic: string | null): void {
-        for (const connection of this.connections) {
-            if (topic === null || connection.topics.has(topic)) {
-                connection.send({ event, params });
-            }
+        const receivers = [...this.connections].filter((connection) => topic === null || connection.topics.has(topic));
+        for (const connection of receivers) {
+            connection.send({ event, params });
         }
+        this.log.write(`event ${event} → ${receivers.map((connection) => `#${connection.id}`).join(" ") || "nobody"}`);
     }
 
     public async listen(socketPath: string): Promise<void> {
@@ -115,26 +118,34 @@ export class RpcServer {
     }
 
     private accept(socket: Socket): void {
-        const connection = new RpcConnection(socket, (frame, from) => {
+        const connection = new RpcConnection(this.nextConnectionId++, socket, (frame, from) => {
             void this.dispatch(frame, from);
         });
         this.connections.add(connection);
+        this.log.write(`#${connection.id} connected`);
         socket.on("error", () => undefined);
-        socket.on("close", () => this.connections.delete(connection));
+        socket.on("close", () => {
+            this.connections.delete(connection);
+            this.log.write(`#${connection.id} disconnected`);
+        });
     }
 
     private async dispatch(frame: Frame, connection: RpcConnection): Promise<void> {
         if (!("method" in frame)) return;
         const { id, method } = frame;
+        const started = Date.now();
+        // Параметры в лог не идут: в них текст сообщений.
+        const label = `#${connection.id} ${method}`;
         try {
             const handler = this.handlers.get(method);
             if (handler === undefined) throw new RpcError("unknown_method", `Демон не знает метод ${method}`);
             const result = await handler(frame.params as never, connection);
+            this.log.write(`${label} ok ${Date.now() - started}ms`);
             connection.send({ id, result });
         } catch (error) {
             const code = error instanceof RpcError ? error.code : "internal";
             const message = error instanceof Error ? error.message : String(error);
-            this.log.write(`${method} failed: ${code}: ${message}`);
+            this.log.write(`${label} failed ${Date.now() - started}ms: ${code}: ${message}`);
             connection.send({ id, error: { code, message } });
         }
     }

@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { token } from "../../di/Container.ts";
 import { type AuthStatus, type LoginMethod, type LoginResult, RpcError } from "../../protocol/Protocol.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "../DaemonConfig.ts";
+import { Log, LogDIToken } from "../Log.ts";
 import { type ISlackApi, SlackApiDIToken, type SlackCredentials } from "../slack/SlackApi.ts";
 import { BrowserSessionDIToken, type IBrowserSession } from "./BrowserSession.ts";
 import { type Session, SessionStore, SessionStoreDIToken } from "./SessionStore.ts";
@@ -16,21 +17,31 @@ export class AuthService {
         SlackApiDIToken,
         BrowserSessionDIToken,
         DaemonConfigDIToken,
+        LogDIToken,
     ] as const;
 
     private readonly store: SessionStore;
     private readonly slack: ISlackApi;
     private readonly browser: IBrowserSession;
     private readonly config: DaemonConfig;
+    private readonly log: Log;
     private session: Session | null;
     private readonly listeners = new Set<(status: AuthStatus) => void>();
 
-    public constructor(store: SessionStore, slack: ISlackApi, browser: IBrowserSession, config: DaemonConfig) {
+    public constructor(
+        store: SessionStore,
+        slack: ISlackApi,
+        browser: IBrowserSession,
+        config: DaemonConfig,
+        log: Log,
+    ) {
         this.store = store;
         this.slack = slack;
         this.browser = browser;
         this.config = config;
+        this.log = log;
         this.session = store.load();
+        this.logStatus();
     }
 
     public get status(): AuthStatus {
@@ -123,9 +134,15 @@ export class AuthService {
 
     private setSession(session: Session | null): void {
         this.session = session;
+        this.logStatus();
         for (const listener of this.listeners) {
             listener(this.status);
         }
+    }
+
+    private logStatus(): void {
+        const { state, team, user } = this.status;
+        this.log.write(`auth: ${state}${team === null ? "" : ` (${user ?? "?"} in ${team})`}`);
     }
 }
 

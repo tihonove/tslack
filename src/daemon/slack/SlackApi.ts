@@ -3,6 +3,7 @@ import { ErrorCode, LogLevel, WebClient } from "@slack/web-api";
 import { token } from "../../di/Container.ts";
 import { RpcError } from "../../protocol/Protocol.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "../DaemonConfig.ts";
+import { Log, LogDIToken } from "../Log.ts";
 
 export interface SlackCredentials {
     readonly token: string;
@@ -47,29 +48,31 @@ const AUTH_ERRORS = new Set(["invalid_auth", "not_authed", "token_revoked", "tok
 const HISTORY_LIMIT = 100;
 
 export class SlackWebApi implements ISlackApi {
-    public static dependencies = [DaemonConfigDIToken] as const;
+    public static dependencies = [DaemonConfigDIToken, LogDIToken] as const;
 
     private readonly config: DaemonConfig;
+    private readonly log: Log;
     private cached: { readonly token: string; readonly client: WebClient } | null = null;
 
-    public constructor(config: DaemonConfig) {
+    public constructor(config: DaemonConfig, log: Log) {
         this.config = config;
+        this.log = log;
     }
 
     public async authTest(credentials: SlackCredentials): Promise<SlackIdentity> {
-        const response = await this.call(() => this.client(credentials).auth.test());
+        const response = await this.call("auth.test", () => this.client(credentials).auth.test());
         return { team: response.team ?? "", user: response.user ?? "" };
     }
 
     public async history(credentials: SlackCredentials, channel: string): Promise<SlackMessage[]> {
-        const response = await this.call(() =>
+        const response = await this.call("conversations.history", () =>
             this.client(credentials).conversations.history({ channel, limit: HISTORY_LIMIT }),
         );
         return (response.messages ?? []).reverse();
     }
 
     public async replies(credentials: SlackCredentials, channel: string, threadTs: string): Promise<SlackMessage[]> {
-        const response = await this.call(() =>
+        const response = await this.call("conversations.replies", () =>
             this.client(credentials).conversations.replies({ channel, ts: threadTs, limit: HISTORY_LIMIT }),
         );
         return response.messages ?? [];
@@ -81,7 +84,7 @@ export class SlackWebApi implements ISlackApi {
         threadTs: string | null,
         text: string,
     ): Promise<SlackMessage> {
-        const response = await this.call(() =>
+        const response = await this.call("chat.postMessage", () =>
             this.client(credentials).chat.postMessage({
                 channel,
                 text,
@@ -92,13 +95,15 @@ export class SlackWebApi implements ISlackApi {
     }
 
     public async userName(credentials: SlackCredentials, user: string): Promise<string> {
-        const response = await this.call(() => this.client(credentials).users.info({ user }));
+        const response = await this.call("users.info", () => this.client(credentials).users.info({ user }));
         const profile = response.user?.profile;
         return profile?.display_name || profile?.real_name || response.user?.name || user;
     }
 
     public async channelName(credentials: SlackCredentials, channel: string): Promise<string> {
-        const response = await this.call(() => this.client(credentials).conversations.info({ channel }));
+        const response = await this.call("conversations.info", () =>
+            this.client(credentials).conversations.info({ channel }),
+        );
         // В типах библиотеки у личного канала нет поля `user`.
         const info = response.channel as { name?: string; is_im?: boolean; user?: string } | undefined;
         if (info?.is_im && info.user !== undefined) return `@${await this.userName(credentials, info.user)}`;
@@ -122,18 +127,24 @@ export class SlackWebApi implements ISlackApi {
     }
 
     /** Наружу уходит только код ошибки: в исходной ошибке лежат заголовки запроса. */
-    private async call<T>(request: () => Promise<T>): Promise<T> {
+    private async call<T>(method: string, request: () => Promise<T>): Promise<T> {
+        const started = Date.now();
         try {
-            return await request();
+            const response = await request();
+            this.log.write(`slack ${method} ok ${Date.now() - started}ms`);
+            return response;
         } catch (error) {
             const coded = error as { code?: string; data?: { error?: string } };
-            if (coded.code === ErrorCode.PlatformError) {
-                const slackError = coded.data?.error ?? "unknown_error";
-                throw AUTH_ERRORS.has(slackError)
-                    ? new RpcError("auth_expired", "Сессия Slack недействительна. Выполни tslack login")
-                    : new RpcError("slack_error", `Slack ответил ошибкой ${slackError}`);
+            const slackError = coded.code === ErrorCode.PlatformError ? (coded.data?.error ?? "unknown_error") : null;
+            this.log.write(
+                `slack ${method} failed ${Date.now() - started}ms: ${slackError ?? coded.code ?? "unknown"}`,
+            );
+            if (slackError === null) {
+                throw new RpcError("slack_unreachable", `Slack недоступен (${coded.code ?? "unknown"})`);
             }
-            throw new RpcError("slack_unreachable", `Slack недоступен (${coded.code ?? "unknown"})`);
+            throw AUTH_ERRORS.has(slackError)
+                ? new RpcError("auth_expired", "Сессия Slack недействительна. Выполни tslack login")
+                : new RpcError("slack_error", `Slack ответил на ${method} ошибкой ${slackError}`);
         }
     }
 }

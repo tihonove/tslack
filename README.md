@@ -12,6 +12,7 @@ tslack open <адрес>     канал: ссылка Slack или id канал
 tslack thread <ссылка>  тред: ссылка на сообщение
 tslack status           состояние демона и входа
 tslack logout           забыть сессию
+tslack daemon           демон в этом терминале, лог на экране
 tslack daemon stop      остановить демон
 ```
 

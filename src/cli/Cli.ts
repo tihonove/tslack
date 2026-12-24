@@ -1,7 +1,9 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { DaemonClient } from "../client/DaemonClient.ts";
 import { DaemonConnector, DaemonConnectorDIToken } from "../client/DaemonConnector.ts";
 import { token } from "../di/Container.ts";
-import { type AuthStatus, RpcError } from "../protocol/Protocol.ts";
+import { type AuthStatus, PROTOCOL_VERSION, RpcError } from "../protocol/Protocol.ts";
 import { ConversationWindow } from "../ui/ConversationWindow.ts";
 import { LoginCommand, LoginCommandDIToken } from "./LoginCommand.ts";
 
@@ -12,9 +14,11 @@ const USAGE = `tslack – терминальный клиент Slack
   tslack login [способ]   войти в Slack; без способа – меню выбора
   tslack logout           забыть сессию
   tslack status           состояние демона и входа
-  tslack daemon           запустить демон в этом терминале
+  tslack daemon           демон в этом терминале, лог на экране; работающий демон заменяется
   tslack daemon stop      остановить демон
 `;
+
+const STOP_TIMEOUT_MS = 5000;
 
 const AUTH_STATES: Record<AuthStatus["state"], string> = {
     signedOut: "входа нет, выполни tslack login",
@@ -90,22 +94,41 @@ export class Cli {
     }
 
     private async runDaemon(): Promise<number> {
+        if (await this.stopRunningDaemon()) process.stderr.write("Работавший демон остановлен, запускаю здесь\n");
         await import("../daemon/Main.ts");
         return 0;
     }
 
     private async stopDaemon(): Promise<number> {
+        process.stdout.write((await this.stopRunningDaemon()) ? "Демон остановлен\n" : "Демон не запущен\n");
+        return 0;
+    }
+
+    /** `true` – демон работал и теперь остановлен. */
+    private async stopRunningDaemon(): Promise<boolean> {
         const socket = await this.connector.tryConnect();
-        if (socket === null) {
-            process.stdout.write("Демон не запущен\n");
-            return 0;
-        }
+        if (socket === null) return false;
         // Мимо проверки версии: остановить нужно и демон со старым протоколом.
         const client = new DaemonClient(socket);
+        const { pid } = await client.call("hello", { protocol: PROTOCOL_VERSION });
         await client.call("daemon.stop", {});
         client.close();
-        process.stdout.write("Демон остановлен\n");
-        return 0;
+        // Ждём выхода процесса: иначе он удалит файл сокета уже у следующего демона.
+        const deadline = Date.now() + STOP_TIMEOUT_MS;
+        while (this.isRunning(pid)) {
+            if (Date.now() > deadline) throw new RpcError("daemon_not_stopped", `Демон (pid ${pid}) не остановился`);
+            await sleep(20);
+        }
+        return true;
+    }
+
+    private isRunning(pid: number): boolean {
+        try {
+            process.kill(pid, 0);
+            return true;
+        } catch {
+            return false;
+        }
     }
 }
 
