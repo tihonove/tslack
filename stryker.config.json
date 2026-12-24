@@ -1,0 +1,26 @@
+{
+    "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+    "testRunner": "vitest",
+    "vitest": {
+        "configFile": "vitest.config.ts"
+    },
+    "mutate": ["src/**/*.ts", "!src/**/*.test.ts", "!src/testing/**", "!src/**/Main.ts"],
+    "ignorePatterns": [".claude", ".home", ".live", "coverage", "reports"],
+    "disableTypeChecks": false,
+    "concurrency": "50%",
+    "timeoutMS": 10000,
+    "reporters": ["clear-text", "html", "json"],
+    "clearTextReporter": {
+        "reportTests": false,
+        "reportMutants": true,
+        "allowColor": false
+    },
+    "thresholds": {
+        "high": 100,
+        "low": 100,
+        "break": 100
+    },
+    "plugins": ["@stryker-mutator/*", "./scripts/StrykerIgnoreTokens.js"],
+    "ignorers": ["di-tokens"],
+    "incrementalFile": "reports/stryker-incremental.json"
+}
