@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { FakeSlackServer } from "../testing/FakeSlackServer.ts";
+import { plainText } from "../testing/PlainText.ts";
 import { ShortWaits } from "../testing/ShortWaits.ts";
 import { TestDaemon } from "../testing/TestDaemon.ts";
 
@@ -34,8 +35,8 @@ test("reads a thread and replies to it", async () => {
     const snapshot = await client.call("conversation.open", { target: slack.link(root), thread: true });
 
     expect(snapshot.title).toBe("#general › тред");
-    expect(snapshot.messages.map(({ author, text }) => [author, text])).toEqual([
-        ["grace", "Is the build (https://example.com/42) red & broken?"],
+    expect(snapshot.messages.map((message) => [message.author.name, plainText(message)])).toEqual([
+        ["grace", "Is the build red & broken?"],
         ["ada", "Fixed"],
     ]);
 });

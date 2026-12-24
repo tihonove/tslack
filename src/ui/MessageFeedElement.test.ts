@@ -1,0 +1,253 @@
+import { Point, Size } from "@tuidom/core/common/geometryPromitives";
+import type { MouseToken } from "@tuidom/core/input/rawTerminalToken";
+import { TestApp } from "@tuidom/testing/TestApp";
+import { beforeEach, expect, test } from "vitest";
+
+import { type FeedItem, MessageFeedElement } from "./MessageFeedElement.ts";
+
+const HOVER = 0x112233;
+
+/** Сообщение, в котором каждая строка подписана: `a0`, `a1`… Узкой ленте нужно вдвое больше строк. */
+function item(id: string, lines: number, margin = 0): FeedItem {
+    const height = (width: number): number => (width < 10 ? lines * 2 : lines);
+    return {
+        id,
+        height,
+        margin: () => margin,
+        paint: (context, width, { foreground, background }) => {
+            for (let y = 0; y < height(width); y++)
+                context.drawText(0, y, `${id}${y}`, { fg: foreground, bg: background });
+        },
+    };
+}
+
+let feed: MessageFeedElement;
+let app: TestApp;
+
+beforeEach(() => {
+    feed = new MessageFeedElement();
+    app = TestApp.createWithContent(feed, new Size(10, 4), { "list.hoverBackground": HOVER });
+    feed.focus();
+});
+
+function show(...items: FeedItem[]): void {
+    feed.setItems(items);
+    app.render();
+}
+
+function lines(): string {
+    app.render();
+    return app.backend
+        .screenToString()
+        .split("\n")
+        .map((line) => line.trim())
+        .join(" ")
+        .trim();
+}
+
+function press(...keys: string[]): string {
+    for (const key of keys) {
+        app.sendKey(key);
+        app.render();
+    }
+    return lines();
+}
+
+function mouse(action: MouseToken["action"], button: MouseToken["button"], y: number): void {
+    app.backend.simulateMouse({
+        kind: "mouse",
+        button,
+        action,
+        x: 1,
+        y: y + 1,
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        raw: "",
+    });
+}
+
+function click(y: number, button: "left" | "right" = "left"): void {
+    mouse("press", button, y);
+    mouse("release", button, y);
+}
+
+test("starts at the end and shows a tall message partially", () => {
+    show(item("a", 3), item("b", 3));
+
+    expect(lines()).toBe("a2 b0 b1 b2");
+    expect(feed.cursorId).toBe("b");
+    expect(feed.inspectState()).toEqual({ cursor: "b", scrollTop: 2, contentHeight: 6 });
+});
+
+test("a short feed stays at the top", () => {
+    show(item("a", 2));
+
+    expect(lines()).toBe("a0 a1");
+    expect(press("ArrowUp", "PageUp", "ArrowDown", "PageDown")).toBe("a0 a1");
+});
+
+test("arrows go from message to message and scroll only as far as needed", () => {
+    show(item("a", 2), item("b", 2), item("c", 2));
+
+    expect(press("ArrowUp")).toBe("b0 b1 c0 c1");
+    expect(feed.cursorId).toBe("b");
+    expect(press("ArrowUp")).toBe("a0 a1 b0 b1");
+    expect(press("ArrowUp")).toBe("a0 a1 b0 b1");
+    expect(feed.cursorId).toBe("a");
+    expect(press("ArrowDown")).toBe("a0 a1 b0 b1");
+    expect(press("ArrowDown")).toBe("b0 b1 c0 c1");
+    expect(press("ArrowDown")).toBe("b0 b1 c0 c1");
+    expect(feed.cursorId).toBe("c");
+});
+
+test("arrows scroll through a message taller than the screen before leaving it", () => {
+    show(item("a", 1), item("b", 9), item("c", 1));
+
+    expect(press("ArrowUp")).toBe("b5 b6 b7 b8");
+    expect(feed.cursorId).toBe("b");
+    expect(press("ArrowUp")).toBe("b2 b3 b4 b5");
+    expect(press("ArrowUp")).toBe("b0 b1 b2 b3");
+    expect(feed.cursorId).toBe("b");
+    expect(press("ArrowUp")).toBe("a0 b0 b1 b2");
+    expect(feed.cursorId).toBe("a");
+
+    expect(press("ArrowDown")).toBe("b0 b1 b2 b3");
+    expect(feed.cursorId).toBe("b");
+    expect(press("ArrowDown")).toBe("b3 b4 b5 b6");
+    expect(press("ArrowDown")).toBe("b5 b6 b7 b8");
+    expect(press("ArrowDown")).toBe("b6 b7 b8 c0");
+    expect(feed.cursorId).toBe("c");
+});
+
+test("a tall message is entered from below at its end", () => {
+    show(item("a", 9), item("b", 4));
+
+    expect(press("ArrowUp")).toBe("a5 a6 a7 a8");
+});
+
+test("pages, Home and End", () => {
+    show(item("a", 4), item("b", 4), item("c", 4));
+
+    expect(press("PageUp")).toBe("b1 b2 b3 c0");
+    expect(feed.cursorId).toBe("c");
+    expect(press("Home")).toBe("a0 a1 a2 a3");
+    expect(feed.cursorId).toBe("a");
+    expect(press("PageDown")).toBe("a3 b0 b1 b2");
+    expect(press("End")).toBe("c0 c1 c2 c3");
+    expect(feed.cursorId).toBe("c");
+    expect(press("x")).toBe("c0 c1 c2 c3");
+});
+
+test("the wheel only scrolls; the next arrow brings the cursor to what is on the screen", () => {
+    show(item("a", 4), item("b", 2), item("c", 2), item("d", 4));
+
+    mouse("scroll-up", "none", 1);
+    mouse("scroll-up", "none", 1);
+    expect(lines()).toBe("a2 a3 b0 b1");
+    expect(feed.cursorId).toBe("d");
+    expect(press("ArrowUp")).toBe("a2 a3 b0 b1");
+    expect(feed.cursorId).toBe("b");
+
+    press("Home");
+    mouse("scroll-down", "none", 1);
+    mouse("scroll-down", "none", 1);
+    expect(lines()).toBe("c0 c1 d0 d1");
+    press("ArrowDown");
+    expect(feed.cursorId).toBe("c");
+});
+
+test("a left click moves the cursor, a click below the messages does nothing", () => {
+    show(item("a", 1), item("b", 2));
+
+    click(0);
+    expect(feed.cursorId).toBe("a");
+    click(2);
+    expect(feed.cursorId).toBe("b");
+    click(0, "right");
+    click(3);
+    expect(feed.cursorId).toBe("b");
+});
+
+test("the message under the cursor is highlighted without its margin, and only with focus", () => {
+    show(item("a", 1), item("b", 3, 1));
+    const backgrounds = (): boolean[] => [0, 1, 2, 3].map((y) => app.backend.getBgAt(new Point(9, y)) === HOVER);
+
+    expect(backgrounds()).toEqual([false, false, true, true]);
+    feed.blur();
+    app.render();
+    expect(backgrounds()).toEqual([false, false, false, false]);
+});
+
+test("at the end a new message scrolls the feed and takes the cursor", () => {
+    show(item("a", 3), item("b", 3));
+
+    show(item("a", 3), item("b", 3), item("c", 2));
+
+    expect(lines()).toBe("b1 b2 c0 c1");
+    expect(feed.cursorId).toBe("c");
+});
+
+test("in the history a new message moves nothing until the reader returns to the end", () => {
+    show(item("a", 3), item("b", 3), item("c", 3));
+    press("Home");
+    mouse("scroll-down", "none", 0);
+    press("ArrowDown");
+    expect(lines()).toBe("b0 b1 b2 c0");
+
+    show(item("a", 5), item("b", 3), item("c", 3), item("d", 3));
+    expect(lines()).toBe("b0 b1 b2 c0");
+    expect(feed.cursorId).toBe("b");
+
+    feed.scrollToEnd();
+    expect(lines()).toBe("c2 d0 d1 d2");
+    expect(feed.cursorId).toBe("d");
+});
+
+test("a changed width keeps the message at the top of the screen", () => {
+    show(item("a", 3), item("b", 3), item("c", 9));
+    press("Home", "PageDown", "PageDown");
+    expect(lines()).toBe("c0 c1 c2 c3");
+
+    app.backend.resize(new Size(9, 4));
+    expect(lines()).toBe("c0 c1 c2 c3");
+});
+
+test("when the message on the screen disappears the feed stays where it was", () => {
+    show(item("a", 3), item("b", 3), item("c", 3));
+    press("Home", "ArrowDown");
+    expect(feed.cursorId).toBe("b");
+
+    show(item("x", 4), item("y", 5));
+
+    expect(lines()).toBe("x2 x3 y0 y1");
+    expect(feed.cursorId).toBe("y");
+});
+
+test("a message that became shorter stays on the screen", () => {
+    show(item("a", 9), item("b", 9));
+    press("Home", "ArrowDown", "ArrowDown");
+    expect(lines()).toBe("a5 a6 a7 a8");
+
+    show(item("a", 2), item("b", 9));
+
+    expect(lines()).toBe("a1 b0 b1 b2");
+});
+
+test("keys pressed before the first frame do no harm", () => {
+    feed.setItems([item("a", 1), item("b", 1)]);
+    app.sendKey("ArrowUp");
+
+    expect(lines()).toBe("a0 b0");
+    expect(feed.cursorId).toBe("a");
+});
+
+test("an empty feed ignores everything", () => {
+    show();
+    press("ArrowUp", "ArrowDown", "Home", "End", "PageUp");
+    click(0);
+
+    expect(lines()).toBe("");
+    expect(feed.cursorId).toBeNull();
+    expect(feed.contentWidth).toBe(10);
+});

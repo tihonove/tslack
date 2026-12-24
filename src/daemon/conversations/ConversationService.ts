@@ -1,22 +1,40 @@
 import { token } from "../../di/Container.ts";
-import type { ConversationRef, ConversationSnapshot, Message } from "../../protocol/Protocol.ts";
+import type { ConversationRef, ConversationSnapshot, Message, MessageAuthor } from "../../protocol/Protocol.ts";
 import { AuthService, AuthServiceDIToken } from "../auth/AuthService.ts";
-import { type ISlackApi, SlackApiDIToken, type SlackCredentials, type SlackMessage } from "../slack/SlackApi.ts";
+import {
+    type ISlackApi,
+    SlackApiDIToken,
+    type SlackCredentials,
+    type SlackMessage,
+    type SlackUser,
+} from "../slack/SlackApi.ts";
 
-import { mentionedUsers, parseTarget, plainText } from "./SlackFormat.ts";
+import { emojiText } from "./Emoji.ts";
+import { messageBlocks } from "./MessageBlocks.ts";
+import type { MessageContext } from "./Mrkdwn.ts";
+import { parseTarget } from "./SlackFormat.ts";
+
+/** Сообщения, которые Slack пишет сам: вход в канал, смена темы, закреплённое сообщение. */
+const SYSTEM_SUBTYPES = /^(channel|group)_|^(pinned_item|bot_add|bot_remove|reminder_add|tombstone)$/;
 
 export class ConversationService {
     public static dependencies = [AuthServiceDIToken, SlackApiDIToken] as const;
 
     private readonly auth: AuthService;
     private readonly slack: ISlackApi;
-    private readonly userNames = new Map<string, Promise<string>>();
+    private readonly users = new Map<string, Promise<SlackUser>>();
+    private readonly channelNames = new Map<string, Promise<string>>();
+    private myId: Promise<string> | null = null;
     private readonly listeners = new Set<(ref: ConversationRef, message: Message) => void>();
 
     public constructor(auth: AuthService, slack: ISlackApi) {
         this.auth = auth;
         this.slack = slack;
-        auth.onChanged(() => this.userNames.clear());
+        auth.onChanged(() => {
+            this.users.clear();
+            this.channelNames.clear();
+            this.myId = null;
+        });
     }
 
     public onMessage(listener: (ref: ConversationRef, message: Message) => void): void {
@@ -49,33 +67,93 @@ export class ConversationService {
     }
 
     private async toMessage(credentials: SlackCredentials, raw: SlackMessage): Promise<Message> {
-        const source = raw.text ?? "";
-        const names = await Promise.all(
-            mentionedUsers(source).map(async (user) => [user, await this.userName(credentials, user)] as const),
-        );
-        const hasAttachments = (raw.files?.length ?? 0) + (raw.attachments?.length ?? 0) > 0;
+        const [author, context] = await Promise.all([this.author(credentials, raw), this.context(credentials, raw)]);
         return {
             ts: raw.ts ?? "",
-            author:
-                raw.user === undefined
-                    ? (raw.bot_profile?.name ?? raw.username ?? "бот")
-                    : await this.userName(credentials, raw.user),
-            text: [plainText(source, new Map(names)), hasAttachments ? "[вложение]" : ""]
-                .filter((part) => part !== "")
-                .join(" "),
+            kind: SYSTEM_SUBTYPES.test(raw.subtype ?? "") ? "system" : "message",
+            author,
+            blocks: messageBlocks(raw, context),
+            edited: raw.edited !== undefined,
+            reactions: (raw.reactions ?? []).map(({ name = "", count = 0, users = [] }) => ({
+                emoji: emojiText(name),
+                count,
+                mine: users.some((user) => context.isMe(user)),
+            })),
             replyCount: raw.reply_count ?? 0,
         };
     }
 
-    private userName(credentials: SlackCredentials, user: string): Promise<string> {
-        let name = this.userNames.get(user);
-        if (name === undefined) {
-            // Имя не узнали – показываем id, лента от этого не ломается.
-            name = this.slack.userName(credentials, user).catch(() => user);
-            this.userNames.set(user, name);
+    private async author(credentials: SlackCredentials, raw: SlackMessage): Promise<MessageAuthor> {
+        if (raw.user !== undefined && raw.subtype !== "bot_message") {
+            return { id: raw.user, ...(await this.user(credentials, raw.user)) };
         }
-        return name;
+        const name = raw.username ?? raw.bot_profile?.name ?? "бот";
+        return { id: `${raw.bot_id ?? ""}:${name}`, name, avatar: raw.bot_profile?.icons?.image_72 ?? null };
     }
+
+    /**
+     * Имена узнаются до разбора: первый проход только собирает, кто и что упомянуто, поэтому сам разбор
+     * остаётся синхронным.
+     */
+    private async context(credentials: SlackCredentials, raw: SlackMessage): Promise<MessageContext> {
+        const userIds = new Set<string>();
+        const channelIds = new Set<string>();
+        messageBlocks(raw, {
+            userName: (id) => {
+                userIds.add(id);
+                return id;
+            },
+            channelName: (id) => {
+                channelIds.add(id);
+                return id;
+            },
+            isMe: () => false,
+            canDownload: () => false,
+        });
+        const [myId, users, channels] = await Promise.all([
+            this.me(credentials),
+            Promise.all([...userIds].map(async (id) => [id, (await this.user(credentials, id)).name] as const)),
+            Promise.all([...channelIds].map(async (id) => [id, await this.channelName(credentials, id)] as const)),
+        ]);
+        const userNames = new Map(users);
+        const channelNames = new Map(channels);
+        return {
+            userName: (id) => String(userNames.get(id)),
+            channelName: (id) => String(channelNames.get(id)),
+            isMe: (id) => id === myId,
+            canDownload: (url) => this.slack.canDownload(url),
+        };
+    }
+
+    // Имя не узнали – показываем id, лента от этого не ломается.
+
+    private user(credentials: SlackCredentials, id: string): Promise<SlackUser> {
+        return remember(this.users, id, () =>
+            this.slack.user(credentials, id).catch(() => ({ name: id, avatar: null })),
+        );
+    }
+
+    private channelName(credentials: SlackCredentials, id: string): Promise<string> {
+        return remember(this.channelNames, id, () => this.slack.channelName(credentials, id).catch(() => `#${id}`));
+    }
+
+    private me(credentials: SlackCredentials): Promise<string> {
+        this.myId ??= this.slack.authTest(credentials).then(
+            ({ userId }) => userId,
+            () => {
+                // Своё id нужно только для подсветки; спросим в следующий раз.
+                this.myId = null;
+                return "";
+            },
+        );
+        return this.myId;
+    }
+}
+
+function remember<T>(known: Map<string, Promise<T>>, id: string, ask: () => Promise<T>): Promise<T> {
+    const value = known.get(id) ?? ask();
+    known.set(id, value);
+    return value;
 }
 
 export const ConversationServiceDIToken = token<ConversationService>("ConversationService");

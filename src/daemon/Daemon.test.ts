@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { Events } from "../protocol/Protocol.ts";
+import { textMessage } from "../testing/PlainText.ts";
 import { TestDaemon } from "../testing/TestDaemon.ts";
 
 let daemon: TestDaemon;
@@ -97,11 +98,24 @@ test("a reply sent from one window reaches another window with the same thread",
         ref: { channel: "C01", threadTs: "1700000000.000100" },
         title: "#general › тред",
         messages: [
-            { ts: "1700000000.000100", author: "grace", text: "Deploy is stuck, @ada can you look?", replyCount: 0 },
-            { ts: "1700000001.000100", author: "ada", text: "On it", replyCount: 0 },
+            {
+                ...textMessage("1700000000.000100", { id: "U2", name: "grace" }, ""),
+                blocks: [
+                    {
+                        kind: "text",
+                        prefix: "",
+                        spans: [
+                            { text: "Deploy is stuck, " },
+                            { text: "@ada", mention: "me" },
+                            { text: " can you look?" },
+                        ],
+                    },
+                ],
+            },
+            textMessage("1700000001.000100", { id: "U1", name: "ada" }, "On it"),
         ],
     });
-    expect(sent).toEqual({ ts: "1700000002.000100", author: "ada", text: "Fixed", replyCount: 0 });
+    expect(sent).toEqual(textMessage("1700000002.000100", { id: "U1", name: "ada" }, "Fixed"));
     expect(await received).toEqual({ ref: { channel: "C01", threadTs: "1700000000.000100" }, message: sent });
     expect(daemon.log).toMatch(/#1 conversation\.send ok \d+ms/);
     expect(daemon.log).toContain("event conversation.message → #1 #2");

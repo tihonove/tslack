@@ -42,7 +42,7 @@ export class TestDaemon implements AsyncDisposable {
         const container = createDaemonContainer({
             home: this.home,
             config: {
-                slackApiUrl: options.slackApiUrl ?? "",
+                slackApiUrl: options.slackApiUrl ?? "https://slack.test/api/",
                 emulatorToken: options.emulatorToken ?? null,
                 slackWebUrl: "https://app.slack.com/client",
             },

@@ -13,6 +13,7 @@ import { Size } from "@tuidom/core/common/geometryPromitives";
 import { CliDIToken } from "../src/cli/Cli.ts";
 import { createCliContainer } from "../src/cli/CliModule.ts";
 import { Home } from "../src/common/Home.ts";
+import { GraphicsProbe } from "../src/ui/GraphicsProbe.ts";
 import { TerminalWindowHost, WindowHostDIToken } from "../src/ui/WindowHost.ts";
 
 import { InspectorWindowHost } from "./InspectorWindowHost.ts";
@@ -29,7 +30,7 @@ const container = createCliContainer(Home.fromEnvironment(process.env)).bind(
         new InspectorWindowHost(
             Number(values.port),
             new Size(cols, rows),
-            values.headless === undefined ? new TerminalWindowHost(process) : null,
+            values.headless === undefined ? new TerminalWindowHost(process, new GraphicsProbe(process.env)) : null,
         ),
 );
 process.exit(await container.get(CliDIToken).run(positionals));

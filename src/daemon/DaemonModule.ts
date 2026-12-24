@@ -10,6 +10,7 @@ import { ConversationService, ConversationServiceDIToken } from "./conversations
 import { Daemon, DaemonDIToken } from "./Daemon.ts";
 import { DaemonApi, DaemonApiDIToken } from "./DaemonApi.ts";
 import { type DaemonConfig, DaemonConfigDIToken } from "./DaemonConfig.ts";
+import { ImageService, ImageServiceDIToken } from "./images/ImageService.ts";
 import { Log, LogDIToken } from "./Log.ts";
 import { RpcServer, RpcServerDIToken } from "./RpcServer.ts";
 import { SlackApiDIToken, SlackWebApi } from "./slack/SlackApi.ts";
@@ -32,6 +33,7 @@ export const daemonModule: ContainerModule<DaemonContext> = (container, context)
         .bind(SessionStoreDIToken, SessionStore)
         .bind(AuthServiceDIToken, AuthService)
         .bind(ConversationServiceDIToken, ConversationService)
+        .bind(ImageServiceDIToken, ImageService)
         .bind(DaemonApiDIToken, DaemonApi)
         .bind(DaemonDIToken, Daemon);
 };

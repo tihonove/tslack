@@ -33,24 +33,3 @@ export function parseTarget(target: string, thread: boolean): ConversationRef {
     if (ts === null) throw new RpcError("bad_target", "Для треда нужна ссылка на сообщение");
     return { channel: id, threadTs: ts };
 }
-
-const ENTITY = /<([^<>|]+)(?:\|([^<>]*))?>/g;
-
-/** id пользователей, упомянутых без подписи: их имена надо узнать до `plainText`. */
-export function mentionedUsers(text: string): string[] {
-    return [...text.matchAll(/<@[^<>|]+>/g)].map(([mention]) => mention.slice(2, -1));
-}
-
-/** Разметка Slack → текст для терминала: упоминания, каналы и ссылки без угловых скобок. */
-export function plainText(text: string, userNames: ReadonlyMap<string, string>): string {
-    return text
-        .replace(ENTITY, (_match, body: string, label: string | undefined) => {
-            if (body.startsWith("@")) return `@${label ?? userNames.get(body.slice(1)) ?? body.slice(1)}`;
-            if (body.startsWith("#")) return `#${label ?? body.slice(1)}`;
-            if (body.startsWith("!")) return label ?? `@${body.slice(1)}`;
-            return label === undefined || label === body ? body : `${label} (${body})`;
-        })
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&amp;", "&");
-}

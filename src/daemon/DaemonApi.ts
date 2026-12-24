@@ -3,24 +3,32 @@ import { conversationKey } from "../protocol/Protocol.ts";
 
 import { AuthService, AuthServiceDIToken } from "./auth/AuthService.ts";
 import { ConversationService, ConversationServiceDIToken } from "./conversations/ConversationService.ts";
+import { ImageService, ImageServiceDIToken } from "./images/ImageService.ts";
 import { RpcServer, RpcServerDIToken } from "./RpcServer.ts";
 
 /** Связывает методы и события протокола с сервисами. Сервисы про протокол не знают. */
 export class DaemonApi {
-    public static dependencies = [RpcServerDIToken, AuthServiceDIToken, ConversationServiceDIToken] as const;
+    public static dependencies = [
+        RpcServerDIToken,
+        AuthServiceDIToken,
+        ConversationServiceDIToken,
+        ImageServiceDIToken,
+    ] as const;
 
     private readonly rpc: RpcServer;
     private readonly auth: AuthService;
     private readonly conversations: ConversationService;
+    private readonly images: ImageService;
 
-    public constructor(rpc: RpcServer, auth: AuthService, conversations: ConversationService) {
+    public constructor(rpc: RpcServer, auth: AuthService, conversations: ConversationService, images: ImageService) {
         this.rpc = rpc;
         this.auth = auth;
         this.conversations = conversations;
+        this.images = images;
     }
 
     public register(): void {
-        const { rpc, auth, conversations } = this;
+        const { rpc, auth, conversations, images } = this;
 
         rpc.handle("auth.status", () => auth.status);
         rpc.handle("auth.methods", () => auth.methods);
@@ -43,6 +51,10 @@ export class DaemonApi {
         conversations.onMessage((ref, message) => {
             rpc.emit("conversation.message", { ref, message }, conversationKey(ref));
         });
+
+        rpc.handle("image.load", async ({ url, width, height, format }) => ({
+            data: (await images.load(url, width, height, format)).toString("base64"),
+        }));
     }
 }
 

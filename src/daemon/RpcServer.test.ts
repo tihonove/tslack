@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { DaemonClient } from "../client/DaemonClient.ts";
 import { type AuthStatus, RpcError } from "../protocol/Protocol.ts";
+import { textMessage } from "../testing/PlainText.ts";
 import { TempDir } from "../testing/TempDir.ts";
 import { TestClock } from "../testing/TestClock.ts";
 import { TestTerminal } from "../testing/TestTerminal.ts";
@@ -53,7 +54,7 @@ test("only the owner may connect", () => {
 test("answers a call and logs its name and duration, not its parameters", async () => {
     server.handle("conversation.send", async ({ text }) => {
         await clock.sleep(15);
-        return { ts: "1", author: "ada", text, replyCount: 0 };
+        return textMessage("1", { id: "U1", name: "ada" }, text);
     });
     const client = new DaemonClient(await open());
 
@@ -61,7 +62,7 @@ test("answers a call and logs its name and duration, not its parameters", async 
     await vi.waitFor(() => expect(clock.pending).toBe(1));
     clock.advance(15);
 
-    expect(await sent).toEqual({ ts: "1", author: "ada", text: "secret", replyCount: 0 });
+    expect(await sent).toEqual(textMessage("1", { id: "U1", name: "ada" }, "secret"));
     expect(terminal.errors).toBe(
         "2023-11-15T00:00:00.000Z #1 connected\n2023-11-15T00:00:00.015Z #1 conversation.send ok 15ms\n",
     );

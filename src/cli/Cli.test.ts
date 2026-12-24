@@ -134,7 +134,7 @@ test("daemon stop waits until the process is gone", async () => {
     using home = new TestHome();
     const own = new TestCli(home);
     const client = await new DaemonConnector(home, new SystemClock()).connect();
-    const { pid } = await client.call("hello", { protocol: 1 });
+    const { pid } = await client.call("hello", { protocol: 2 });
 
     expect(await own.run("daemon", "stop")).toBe(0);
     expect(() => process.kill(pid, 0)).toThrow("ESRCH");
@@ -161,7 +161,7 @@ test("daemon stop works with a daemon of another protocol version", async () => 
     expect(await own.run("daemon", "stop")).toBe(0);
 
     expect(requests).toEqual([
-        { id: 1, method: "hello", params: { protocol: 1 } },
+        { id: 1, method: "hello", params: { protocol: 2 } },
         { id: 2, method: "daemon.stop", params: {} },
     ]);
     await vi.waitFor(() => expect(closed).toBe(true));
@@ -189,12 +189,12 @@ test("daemon replaces the running one and works in this terminal", async () => {
         return true;
     });
     const connector = new DaemonConnector(home, new SystemClock());
-    const { pid } = await (await connector.connect()).call("hello", { protocol: 1 });
+    const { pid } = await (await connector.connect()).call("hello", { protocol: 2 });
 
     const exitCode = own.run("daemon");
     await vi.waitFor(() => expect(log).toContain("listening on"), 5000);
     const client = await connector.connect();
-    const replaced = await client.call("hello", { protocol: 1 });
+    const replaced = await client.call("hello", { protocol: 2 });
     const methods = await client.call("auth.methods", {});
     await client.call("daemon.stop", {});
 

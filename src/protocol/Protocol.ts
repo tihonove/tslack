@@ -2,7 +2,7 @@
  * Контракт между демоном и клиентами. Новая возможность – запись в `Methods` или `Events`
  * и обработчик в демоне. Несовместимое изменение – поднять `PROTOCOL_VERSION`.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export interface SignedInStatus {
     /** `expired` – Slack перестал принимать токен. */
@@ -34,12 +34,61 @@ export interface ConversationRef {
     readonly threadTs: string | null;
 }
 
+/** Кусок текста с одним оформлением. `url` – куда ведёт ссылка, `mention` – упоминание меня или кого-то ещё. */
+export interface TextSpan {
+    readonly text: string;
+    readonly bold?: boolean;
+    readonly italic?: boolean;
+    readonly strike?: boolean;
+    readonly code?: boolean;
+    readonly url?: string;
+    readonly mention?: "me" | "other";
+}
+
+/** Картинка, которую демон умеет отдать через `image.load`. Размеры – в пикселях, если Slack их прислал. */
+export interface ImageRef {
+    readonly url: string;
+    readonly width: number | null;
+    readonly height: number | null;
+}
+
+export type MessageBlock =
+    /** `prefix` – маркер пункта списка с отступом: следующие строки выравниваются по тексту за ним. */
+    | { readonly kind: "text"; readonly prefix: string; readonly spans: readonly TextSpan[] }
+    | { readonly kind: "code"; readonly text: string }
+    /** Цитата или карточка ссылки: содержимое за вертикальной чертой. `color` – `#rrggbb`. */
+    | { readonly kind: "bar"; readonly color: string | null; readonly blocks: readonly MessageBlock[] }
+    | { readonly kind: "divider" }
+    | { readonly kind: "image"; readonly image: ImageRef };
+
+export interface MessageAuthor {
+    readonly id: string;
+    readonly name: string;
+    /** Адрес для `image.load`. */
+    readonly avatar: string | null;
+}
+
+export interface Reaction {
+    /** Символ эмодзи, а у своих эмодзи воркспейса – `:имя:`. */
+    readonly emoji: string;
+    readonly count: number;
+    /** Среди поставивших есть я. */
+    readonly mine: boolean;
+}
+
 export interface Message {
     readonly ts: string;
-    readonly author: string;
-    readonly text: string;
+    /** `system` – событие канала вроде «вошёл в канал». */
+    readonly kind: "message" | "system";
+    readonly author: MessageAuthor;
+    readonly blocks: readonly MessageBlock[];
+    readonly edited: boolean;
+    readonly reactions: readonly Reaction[];
     readonly replyCount: number;
 }
+
+/** `png` – файл PNG, `pixels` – подряд идущие байты RGB. */
+export type ImageFormat = "png" | "pixels";
 
 export interface ConversationSnapshot {
     readonly ref: ConversationRef;
@@ -61,6 +110,11 @@ export interface Methods {
     "conversation.open": { params: { target: string; thread: boolean }; result: ConversationSnapshot };
     "conversation.close": { params: { ref: ConversationRef }; result: null };
     "conversation.send": { params: { ref: ConversationRef; text: string }; result: Message };
+    /** Картинка ровно в `width`×`height` пикселей, данные – в base64. Адрес – из сообщения или автора. */
+    "image.load": {
+        params: { url: string; width: number; height: number; format: ImageFormat };
+        result: { data: string };
+    };
 }
 
 export interface Events {

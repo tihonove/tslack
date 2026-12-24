@@ -12,6 +12,8 @@ import { createInterface } from "node:readline";
 
 import { FakeSlackServer } from "../src/testing/FakeSlackServer.ts";
 
+import { fillWithEveryKind } from "./FakeMessages.ts";
+
 const HELP = `Команды:
   say <текст>    сообщение от grace в #general
   revoke         Slack перестаёт принимать сессию ada: invalid_auth
@@ -28,6 +30,7 @@ const root = await slack.post(
 );
 await slack.post("grace", "Is it the flaky test?", root);
 await slack.post("ada", "No, a real one this time &amp; I have a fix.", root);
+await fillWithEveryKind(slack);
 
 process.stdout.write(`Web API:   ${slack.apiUrl}
 Веб-вход:  ${slack.webUrl}

@@ -27,15 +27,20 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    vi.restoreAllMocks();
     await slack[Symbol.asyncDispose]();
 });
+
+async function adaId(): Promise<string> {
+    return String((await slack.call("ada", "auth.test", {}))["user_id"]);
+}
 
 function log(): string[] {
     return terminal.errors.replace(/^\S+ /gm, "").trimEnd().split("\n");
 }
 
 test("a browser session is sent with its cookie and user agent", async () => {
-    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada" });
+    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
 
     expect(slack.requests).toEqual([
         { method: "auth.test", token: "xoxc-fake-ada", cookie: "xoxd-fake-ada", userAgent: "TestBrowser/1.0" },
@@ -59,7 +64,7 @@ test("an application token goes without a cookie, under the library's own user a
 test("a new login with the same token uses the new cookie", async () => {
     await expect(api.authTest({ ...BROWSER, cookie: "xoxd-stale" })).rejects.toMatchObject({ code: "auth_expired" });
 
-    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada" });
+    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
 });
 
 test("reads a channel and a thread from old to new", async () => {
@@ -105,7 +110,7 @@ test("names channels with # and people with @", async () => {
 
     expect(await api.channelName(BROWSER, slack.general)).toBe("#general");
     expect(await api.channelName(BROWSER, direct.id)).toBe("@grace");
-    expect(await api.userName(BROWSER, grace)).toBe("grace");
+    expect(await api.user(BROWSER, grace)).toMatchObject({ name: "grace" });
     expect(log().at(-1)).toBe("slack users.info ok 0ms");
 });
 
@@ -145,7 +150,7 @@ test("copes with answers where Slack left fields out", async () => {
     };
 
     answer({});
-    expect(await api.authTest(APP)).toEqual({ team: "", user: "" });
+    expect(await api.authTest(APP)).toEqual({ team: "", user: "", userId: "" });
     answer({});
     expect(await api.history(APP, "C1")).toEqual([]);
     answer({});
@@ -166,13 +171,13 @@ test.each([
 ])("shows a user as $shown", async ({ profile, name, shown }) => {
     slack.fail({ kind: "answer", body: { ok: true, user: { profile, name } } });
 
-    expect(await api.userName(APP, "U1")).toBe(shown);
+    expect(await api.user(APP, "U1")).toEqual({ name: shown, avatar: null });
 });
 
 test("a user Slack said nothing about is shown by id", async () => {
     slack.fail({ kind: "answer", body: { ok: true } });
 
-    expect(await api.userName(APP, "U1")).toBe("U1");
+    expect(await api.user(APP, "U1")).toEqual({ name: "U1", avatar: null });
 });
 
 test("a rate limit holds back the other requests too", async () => {
@@ -189,7 +194,7 @@ test("a rate limit holds back the other requests too", async () => {
     expect(await other).toBe("#general");
     await vi.waitFor(() => expect(held.waits.length).toBeGreaterThan(1));
     held.release();
-    expect(await limited).toEqual({ team: "Fake Workspace", user: "ada" });
+    expect(await limited).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
 });
 
 test("a rate limit without a deadline is a failure at once", async () => {
@@ -207,7 +212,7 @@ test("waits as long as the rate limit asks and then repeats the request", async 
     using short = new ShortWaits();
     slack.fail({ kind: "rateLimit", retryAfter: 30 });
 
-    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada" });
+    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
 
     expect(short.waits[0]).toBe(30_000);
     expect(slack.requests).toHaveLength(2);
@@ -228,5 +233,75 @@ test.each<{ name: string; fault: SlackFault }>([
     expect(slack.requests).toHaveLength(3);
     expect(short.waits.length).toBeGreaterThan(1);
     expect(log()).toEqual(["slack auth.test failed 0ms: slack_webapi_request_error"]);
-    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada" });
+    expect(await api.authTest(BROWSER)).toEqual({ team: "Fake Workspace", user: "ada", userId: await adaId() });
+});
+
+test("a user has a picture", async () => {
+    slack.fail({ kind: "answer", body: { ok: true, user: { name: "ada", profile: { image_72: "https://a/1" } } } });
+
+    expect(await api.user(APP, "U1")).toEqual({ name: "ada", avatar: "https://a/1" });
+});
+
+test.each([
+    ["https://files.slack.com/files-pri/T1-F1/a.png", true],
+    ["https://slack.com/a.png", true],
+    ["https://avatars.slack-edge.com/a.png", true],
+    ["https://secure.gravatar.com/avatar/1.jpg", true],
+    ["http://files.slack.com/a.png", false],
+    ["https://evilslack.com/a.png", false],
+    ["https://slack.com.evil.example/a.png", false],
+    ["http://169.254.169.254/latest", false],
+    ["not a url", false],
+])("may download %s: %s", (url, expected) => {
+    expect(api.canDownload(url)).toBe(expected);
+});
+
+test("downloads an image with the session", async () => {
+    slack.images.set("a.png", Buffer.from("content"));
+
+    expect(api.canDownload(slack.imageUrl("a.png"))).toBe(true);
+    expect((await api.download(BROWSER, slack.imageUrl("a.png"))).toString()).toBe("content");
+    expect(log()).toEqual(["slack image ok 0ms"]);
+});
+
+test.each([
+    [BROWSER, "missing.png", "http 404"],
+    [{ ...BROWSER, cookie: "xoxd-stale" }, "a.png", "not an image"],
+])("says why there is no image: $2", async (credentials, name, reason) => {
+    slack.images.set("a.png", Buffer.from("content"));
+
+    await expect(api.download(credentials, slack.imageUrl(name))).rejects.toMatchObject({
+        code: "image_failed",
+        message: `Картинка не загрузилась (${reason})`,
+    });
+    expect(log()).toEqual([`slack image failed 0ms: ${reason}`]);
+});
+
+test("the session goes to Slack itself, not to the storage of avatars; a huge image is refused", async () => {
+    const requests: [string, unknown][] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = input as string;
+        requests.push([url, init?.headers]);
+        if (url.includes("broken")) throw new Error("connect failed with Bearer xoxc");
+        return new Response("x", { headers: { "content-type": "image/png", "content-length": "20971521" } });
+    });
+
+    const own = "https://files.slack.com/1.png";
+    const avatar = "https://avatars.slack-edge.com/1.png";
+    await expect(api.download(BROWSER, own)).rejects.toThrow("too big");
+    await expect(api.download(BROWSER, avatar)).rejects.toThrow("too big");
+    await expect(api.download(BROWSER, `${own}?broken`)).rejects.toThrow("unreachable");
+    await expect(api.download(BROWSER, "https://example.com/1.png")).rejects.toMatchObject({ code: "image_failed" });
+
+    const session = {
+        Authorization: "Bearer xoxc-fake-ada",
+        Cookie: "d=xoxd-fake-ada",
+        "User-Agent": "TestBrowser/1.0",
+    };
+    expect(requests).toEqual([
+        [own, session],
+        [avatar, {}],
+        [`${own}?broken`, session],
+    ]);
+    expect(log().join()).not.toContain("xox");
 });

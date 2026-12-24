@@ -40,18 +40,20 @@ test("a window in memory is driven through the inspector: frame, tree, keys, tex
     const window = world.dev("Inspect.ts", "--port", "0", "--headless", "60x10", "open", world.slack.general);
     const url = (await firstLine(window)).replace("Инспектор: ", "");
     using inspector = await InspectorClient.connect(url);
-    await vi.waitFor(async () => expect(await inspector.screen()).toContain("Deploy is stuck"));
+    await vi.waitFor(async () => expect(await inspector.screen()).toContain("     Deploy is stuck"));
 
     const screen = await inspector.screen();
     expect(screen).toHaveLength(10);
     expect(screen[0]).toBe(" #general");
-    expect((await inspector.nodes()).find(({ focused }) => focused)?.type).toBe("ListViewElement");
+    expect((await inspector.nodes()).find(({ focused }) => focused)?.type).toBe("MessageFeedElement");
 
     await inspector.key("Tab");
     await inspector.text("On it");
     expect((await inspector.nodes()).find(({ focused }) => focused)?.type).toBe("InputElement");
     await inspector.key("Enter");
-    await vi.waitFor(async () => expect((await inspector.screen()).filter((line) => line === "On it")).toHaveLength(1));
+    await vi.waitFor(async () =>
+        expect((await inspector.screen()).filter((line) => line === "     On it")).toHaveLength(1),
+    );
 
     const exited = new Promise((resolve) => window.once("exit", resolve));
     await inspector.stop();
@@ -79,9 +81,9 @@ test("the inspector command shows the tree and the frame to a person", async () 
     const inspect = async (...args: string[]): Promise<string> =>
         (await world.finish(world.dev("Inspector.ts", "--port", port, ...args))).stdout;
 
-    await vi.waitFor(async () => expect(await inspect("frame")).toContain("\nDeploy is stuck\n"), 10_000);
-    expect(await inspect("tree")).toMatch(/ListViewElement.*← фокус/);
-    expect(await inspect("key", "Tab")).toContain("\nDeploy is stuck\n");
+    await vi.waitFor(async () => expect(await inspect("frame")).toContain("\n     Deploy is stuck\n"), 10_000);
+    expect(await inspect("tree")).toMatch(/MessageFeedElement.*← фокус/);
+    expect(await inspect("key", "Tab")).toContain("\n     Deploy is stuck\n");
     const exited = new Promise((resolve) => window.once("exit", resolve));
     await inspect("stop");
     expect(await exited).toBe(0);

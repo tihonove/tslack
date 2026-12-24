@@ -1,16 +1,14 @@
 import { Size } from "@tuidom/core/common/geometryPromitives";
-import { StyleFlags } from "@tuidom/core/common/styleFlags";
-import { TuiApplication } from "@tuidom/core/dom/tuiApplication";
-import { BodyElement } from "@tuidom/elements/body/bodyElement";
-import { HeadlessCaptureBackend } from "@tuidom/headless-backend/headlessCaptureBackend";
 import { expectScreen, screen } from "@tuidom/testing/expectScreen";
 import { TestApp } from "@tuidom/testing/TestApp";
+import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { TestDaemon } from "../testing/TestDaemon.ts";
 
 import { ConversationModel } from "./ConversationModel.ts";
 import { ConversationView } from "./ConversationView.ts";
+import { ImageLoader } from "./ImageLoader.ts";
 
 let daemon: TestDaemon;
 
@@ -25,20 +23,18 @@ afterEach(async () => {
 
 test("shows a channel and appends the reply typed into the composer", async () => {
     daemon.slack.add("U2", "Deploy is stuck, <@U1> can you look at the logs?", null);
-    const client = await daemon.connect();
-    await client.call("auth.login", { method: "browser", wait: false, team: null });
-    const model = new ConversationModel(client, "C01", false);
-    const view = new ConversationView(model, { composer: true }, daemon.clock);
-    const app = TestApp.createWithContent(view, new Size(40, 10));
+    const { app, model, view } = await open(new Size(40, 12), true);
 
     await model.load();
     app.render();
     expectScreen(
         app.backend,
         screen`
-            grace  14.11 22:13
-            Deploy is stuck, @ada can you look at th
-            e logs?
+            ── 14 ноября ───────────────────────────
+
+             G   grace  22:13
+                 Deploy is stuck, @ada can you look
+                 at the logs?
 
 
 
@@ -52,17 +48,19 @@ test("shows a channel and appends the reply typed into the composer", async () =
     view.input.focus();
     for (const key of "On it") app.sendKey(key);
     app.sendKey("Enter");
-    await vi.waitFor(() => expect(model.messages).toHaveLength(2));
+    await vi.waitFor(() => expect(view.input.inputState.value).toBe(""));
     app.render();
     expectScreen(
         app.backend,
         screen`
-            grace  14.11 22:13
-            Deploy is stuck, @ada can you look at th
-            e logs?
+            ── 14 ноября ───────────────────────────
 
-            ada  14.11 22:13
-            On it
+             G   grace  22:13
+                 Deploy is stuck, @ada can you look
+                 at the logs?
+
+             A   ada  22:13
+                 On it
 
 
 
@@ -76,8 +74,14 @@ async function open(
     size: Size,
     composer = false,
 ): Promise<{ app: TestApp; model: ConversationModel; view: ConversationView }> {
-    const model = new ConversationModel(await daemon.signIn(), "C01", false);
-    const view = new ConversationView(model, { composer }, daemon.clock);
+    const client = await daemon.signIn();
+    const model = new ConversationModel(client, "C01", false);
+    const view = new ConversationView(
+        model,
+        { composer, hyperlinks: false },
+        new ImageLoader(client, null),
+        daemon.clock,
+    );
     return { app: TestApp.createWithContent(view, size), model, view };
 }
 
@@ -96,65 +100,106 @@ test("tells loading, an empty conversation and an error apart", async () => {
     expectScreen(app.backend, "\nСбой Slack");
 });
 
-test("today's messages have only the time, threads their reply count", async () => {
-    daemon.clock.advance(-11 * 60 * 60 * 1000);
-    daemon.slack.messages.push({ ts: "1700000000.000100", user: "U1", text: "root", reply_count: 3 });
-    const { app, model } = await open(new Size(30, 4));
-
-    await model.load();
+/** Лента без служебных строк внизу. */
+function rows(app: TestApp): string[] {
     app.render();
+    return app.backend
+        .screenToString()
+        .split("\n")
+        .map((line) => line.trimEnd())
+        .filter((line) => line !== "");
+}
 
-    expectScreen(app.backend, "ada  22:13  ↳ 3\nroot");
-});
+test("messages of one author go together until another author, a pause, a day or an event", async () => {
+    const add = (ts: string, user: string, text: string, subtype?: string): void => {
+        daemon.slack.messages.push({ ts, user, text, ...(subtype === undefined ? {} : { subtype }) });
+    };
+    add("1700000000.0", "U1", "one");
+    add("1700000299.0", "U1", "two");
+    add("1700000599.0", "U1", "after five minutes");
+    add("1700000600.0", "U2", "another author");
+    add("1700000601.0", "U2", "joined", "channel_join");
+    add("1700000602.0", "U1", "joined too", "channel_join");
+    add("1700000603.0", "U1", "after an event");
+    add("1700006399.0", "U1", "before midnight");
+    add("1700006400.0", "U1", "next day");
+    const { app, model } = await open(new Size(30, 60));
 
-test("the author stands out, the rest of the header is dim", async () => {
-    daemon.slack.add("U1", "root", null);
-    const { model, view } = await open(new Size(1, 1));
     await model.load();
-    const backend = new HeadlessCaptureBackend(new Size(30, 4));
-    const body = new BodyElement();
-    body.setContent(view);
-    const app = new TuiApplication(backend);
-    app.root = body;
-    app.run();
 
-    const { cells } = backend.captureFrame();
-    const styles = [0, 2, 3, 15, 16].map((column) => cells[column]?.style);
-
-    expect(styles).toEqual([StyleFlags.Bold, StyleFlags.Bold, StyleFlags.Dim, StyleFlags.Dim, StyleFlags.None]);
+    expect(rows(app)).toEqual([
+        "── 14 ноября ─────────────────",
+        " A   ada  22:13",
+        "     one",
+        "     two",
+        " A   ada  22:23",
+        "     after five minutes",
+        " G   grace  22:23",
+        "     another author",
+        "     joined  22:23",
+        "     joined too  22:23",
+        " A   ada  22:23",
+        "     after an event",
+        " A   ada  23:59",
+        "     before midnight",
+        "── Сегодня ───────────────────",
+        " A   ada  00:00",
+        "     next day",
+    ]);
 });
 
-test("scrolls to a new message and otherwise keeps the cursor", async () => {
+test("a message of another year is dated with it", async () => {
+    daemon.slack.messages.push({ ts: "1600000000.0", user: "U1", text: "old" });
+    const { app, model } = await open(new Size(30, 8));
+
+    await model.load();
+
+    expect(rows(app)[0]).toBe("── 13 сентября 2020 ──────────");
+});
+
+test("a sent message returns the reader from the history to the end", async () => {
     for (let index = 1; index <= 5; index++) daemon.slack.add("U1", `message ${index}`, null);
-    const { app, model, view } = await open(new Size(30, 4));
+    const { app, model, view } = await open(new Size(30, 5), true);
     await model.load();
-    view.list.focus();
     app.render();
-    expect(app.backend.screenToString()).toContain("message 5");
-
-    app.sendKey("ArrowUp");
-    app.sendKey("ArrowUp");
+    view.feed.focus();
+    app.sendKey("Home");
     await model.load();
-    expect(view.list.getCursorElement()?.id).toBe("message-1700000002.000100");
+    expect(rows(app).join()).not.toContain("message 5");
+    expect(view.feed.cursorId).toBe("1700000000.000100");
 
-    await model.send("message 6");
-    await vi.waitFor(() => expect(model.messages).toHaveLength(6));
-    app.render();
-    expect(view.list.getCursorElement()?.id).toBe("message-1700000005.000100");
-    expect(app.backend.screenToString()).toContain("message 6");
+    view.input.focus();
+    app.sendKey("6");
+    app.sendKey("Enter");
+    await vi.waitFor(() => expect(view.input.inputState.value).toBe(""));
+
+    expect(rows(app).at(-2)).toBe("     6");
+    expect(view.feed.cursorId).toBe("1700000005.000100");
 });
 
-test("letters do not move the cursor: they are commands of the window", async () => {
-    daemon.slack.users.set("U1", "ada").set("U2", "grace");
-    daemon.slack.add("U1", "one", null);
-    daemon.slack.add("U2", "two", null);
-    const { app, model, view } = await open(new Size(30, 8));
+test("a picture appears by itself when it has loaded", async () => {
+    const picture = sharp({ create: { width: 40, height: 40, channels: 3, background: "#ff0000" } });
+    daemon.slack.images.set("https://files.slack.com/1", await picture.png().toBuffer());
+    daemon.slack.messages.push({
+        ts: "1700000000.0",
+        user: "U1",
+        files: [{ name: "a", thumb_360: "https://files.slack.com/1", thumb_360_w: 40, thumb_360_h: 40 }],
+    });
+    const { app, model } = await open(new Size(30, 8));
     await model.load();
-    view.list.focus();
+    expect(rows(app).slice(-2)).toEqual(["     ·┈┈·", "     ·┈┈·"]);
 
-    app.sendKey("a");
+    await vi.waitFor(() => expect(rows(app).slice(-2)).toEqual(["     ▀▀▀▀", "     ▀▀▀▀"]));
+});
 
-    expect(view.list.getCursorElement()?.id).toBe("message-1700000001.000100");
+test("knows the links of the message under the cursor", async () => {
+    daemon.slack.add("U1", "<https://example.com/1|one> <https://example.com/2>", null);
+    const { model, view } = await open(new Size(30, 8));
+    expect(view.currentLinks).toEqual([]);
+
+    await model.load();
+
+    expect(view.currentLinks).toEqual(["https://example.com/1", "https://example.com/2"]);
 });
 
 test("does not send blanks, keeps the text when sending fails and clears it when it works", async () => {
@@ -178,10 +223,10 @@ test("does not send blanks, keeps the text when sending fails and clears it when
     expect(daemon.slack.messages.map(({ text }) => text)).toEqual(["a"]);
 
     app.sendKey("Escape");
-    expect(app.focusedElement).toBe(view.list);
+    expect(app.focusedElement).toBe(view.feed);
 });
 
-test("without a composer there is only the list", async () => {
+test("without a composer there is only the feed", async () => {
     const { app, model } = await open(new Size(30, 3));
     await model.load();
     app.render();

@@ -1,4 +1,3 @@
-import type { ITerminalBackend } from "@tuidom/core/backend/iTerminalBackend";
 import { Size } from "@tuidom/core/common/geometryPromitives";
 import type { TuiApplication } from "@tuidom/core/dom/tuiApplication";
 import { HeadlessCaptureBackend } from "@tuidom/headless-backend/headlessCaptureBackend";
@@ -6,7 +5,7 @@ import { attachInspector } from "@tuidom/inspector/attachInspector";
 import { waitForIdle } from "@tuidom/inspector/idleWaiter";
 import type { InspectorDriver } from "@tuidom/inspector/InspectorDriver";
 
-import type { IWindowHost } from "../src/ui/WindowHost.ts";
+import type { IWindowHost, WindowScreen } from "../src/ui/WindowHost.ts";
 
 /**
  * Добавляет к окну инспектор `tuidom`. С `terminal` окно остаётся в терминале, а инспектор только показывает
@@ -23,8 +22,15 @@ export class InspectorWindowHost implements IWindowHost {
         this.headless = new HeadlessCaptureBackend(size);
     }
 
-    public createBackend(): ITerminalBackend {
-        return this.terminal?.createBackend() ?? this.headless;
+    public createScreen(): WindowScreen {
+        return (
+            this.terminal?.createScreen() ?? {
+                backend: this.headless,
+                hyperlinks: false,
+                graphics: null,
+                copy: () => undefined,
+            }
+        );
     }
 
     public onStarted(app: TuiApplication): void {

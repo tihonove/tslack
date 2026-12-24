@@ -47,6 +47,12 @@ export class FakeSlackServer implements AsyncDisposable {
     /** Методы, закрытые на уровне организации: отвечают `enterprise_is_restricted`. */
     public readonly restrictedMethods = new Set<string>();
     public readonly requests: SlackRequest[] = [];
+    /** Картинки по имени: отдаются с `/files/<имя>` тому, кто вошёл. */
+    public readonly images = new Map<string, Buffer>();
+    /** Аватары по имени пользователя: чего эмулятор не хранит, прослойка подмешивает в его ответы. */
+    public readonly avatars = new Map<string, string>();
+    /** Поля сообщений по `ts`, поверх того, что отдал эмулятор. */
+    public readonly extras = new Map<string, object>();
     /** id канала `#general`. */
     public general = "";
 
@@ -150,6 +156,11 @@ export class FakeSlackServer implements AsyncDisposable {
         return ts === null ? channel : `${channel}/p${ts.replace(".", "")}`;
     }
 
+    /** Адрес картинки из `images`. */
+    public imageUrl(name: string): string {
+        return `${this.origin}/files/${name}`;
+    }
+
     /** Slack перестаёт принимать токен: `invalid_auth`. */
     public revoke(token: string): void {
         this.accounts.delete(token);
@@ -176,15 +187,23 @@ export class FakeSlackServer implements AsyncDisposable {
         const pathname = String(request.url);
         const chunks: Buffer[] = [];
         for await (const chunk of request) chunks.push(chunk as Buffer);
-        if (!pathname.startsWith("/api/")) {
+        if (!pathname.startsWith("/api/") && !pathname.startsWith("/files/")) {
             this.servePage(response);
             return;
         }
 
-        const method = pathname.slice("/api/".length);
+        const method = pathname.replace("/api/", "");
         const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? null;
         const cookie = /(?:^|;\s*)d=([^;]+)/.exec(request.headers.cookie ?? "")?.[1] ?? null;
         this.requests.push({ method, token, cookie, userAgent: String(request.headers["user-agent"]) });
+
+        if (pathname.startsWith("/files/")) {
+            const image = this.images.get(pathname.slice("/files/".length));
+            // Без входа Slack отвечает не ошибкой, а страницей.
+            if (!this.accepts(token, cookie)) this.servePage(response);
+            else response.writeHead(image === undefined ? 404 : 200, { "content-type": "image/png" }).end(image);
+            return;
+        }
 
         const reply = (body: SlackResponse): void => {
             response.writeHead(200, { "content-type": "application/json" });
@@ -223,16 +242,32 @@ export class FakeSlackServer implements AsyncDisposable {
     ): Promise<SlackResponse> {
         if (token === null) return { ok: false, error: "not_authed" };
         const account = this.accounts.get(token);
-        if (account === undefined || (account.cookie !== null && account.cookie !== cookie)) {
-            return { ok: false, error: "invalid_auth" };
-        }
+        if (account === undefined || !this.accepts(token, cookie)) return { ok: false, error: "invalid_auth" };
         if (this.restrictedMethods.has(method)) return { ok: false, error: "enterprise_is_restricted" };
         if (method === "rtm.connect") {
             const path = `/rtm?ticket=${randomUUID()}`;
             this.tickets.add(path);
             return { ok: true, url: `${this.origin.replace("http", "ws")}${path}` };
         }
-        return await this.forward(method, account.emulatorToken, contentType, body);
+        return this.enrich(await this.forward(method, account.emulatorToken, contentType, body));
+    }
+
+    private accepts(token: string | null, cookie: string | null): boolean {
+        const account = this.accounts.get(String(token));
+        return account !== undefined && (account.cookie === null || account.cookie === cookie);
+    }
+
+    private enrich(result: SlackResponse): SlackResponse {
+        const { messages, user } = result as SlackResponse & {
+            messages?: { ts: string }[];
+            user?: { name?: string; profile?: object };
+        };
+        const avatar = this.avatars.get(String(user?.name));
+        return {
+            ...result,
+            ...(messages && { messages: messages.map((item) => ({ ...item, ...this.extras.get(item.ts) })) }),
+            ...(avatar && { user: { ...user, profile: { ...user?.profile, image_72: avatar } } }),
+        };
     }
 
     private async forward(method: string, token: string, contentType: string, body: Buffer): Promise<SlackResponse> {

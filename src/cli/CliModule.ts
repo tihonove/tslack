@@ -4,6 +4,7 @@ import { type Home, HomeDIToken } from "../common/Home.ts";
 import { TerminalDIToken } from "../common/Terminal.ts";
 import { Container, type ContainerModule } from "../di/Container.ts";
 import { ConversationWindow, ConversationWindowDIToken } from "../ui/ConversationWindow.ts";
+import { GraphicsProbe, GraphicsProbeDIToken } from "../ui/GraphicsProbe.ts";
 import { TerminalWindowHost, WindowHostDIToken } from "../ui/WindowHost.ts";
 
 import { Cli, CliDIToken } from "./Cli.ts";
@@ -15,6 +16,7 @@ export const cliModule: ContainerModule<Home> = (container, home) => {
         .bind(HomeDIToken, () => home)
         .bind(ClockDIToken, SystemClock)
         .bind(TerminalDIToken, () => process)
+        .bind(GraphicsProbeDIToken, () => new GraphicsProbe(process.env))
         .bind(WindowHostDIToken, TerminalWindowHost)
         .bind(ConversationWindowDIToken, ConversationWindow)
         .bind(DaemonConnectorDIToken, DaemonConnector)

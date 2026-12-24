@@ -1,51 +1,67 @@
-import { StyleFlags } from "@tuidom/core/common/styleFlags";
 import { InputElement } from "@tuidom/elements/inputbox/inputElement";
 import { VFlexElement, vflexFill, vflexFit } from "@tuidom/elements/layout/vFlexElement";
-import { ListViewElement } from "@tuidom/elements/list/listViewElement";
 import { TextLabelElement } from "@tuidom/elements/text/textLabelElement";
 
 import type { IClock } from "../common/Clock.ts";
 import type { Message } from "../protocol/Protocol.ts";
 
 import type { ConversationModel } from "./ConversationModel.ts";
+import type { ImageLoader } from "./ImageLoader.ts";
+import { MessageFeedElement } from "./MessageFeedElement.ts";
+import { MessageItem, messageLinks, type MessagePlace } from "./MessageItem.ts";
 
 export interface ConversationViewOptions {
     /** Показывать поле ответа. */
     readonly composer: boolean;
+    /** Терминал понимает OSC 8. */
+    readonly hyperlinks: boolean;
 }
+
+/** Перерыв, после которого сообщение того же автора снова получает шапку. */
+const SERIES_GAP_SECONDS = 5 * 60;
 
 /**
  * Лента канала или треда с необязательным полем ответа. Про окно, демон и выход не знает:
  * всё берёт из модели, поэтому встаёт в любое место интерфейса.
  */
 export class ConversationView extends VFlexElement {
-    /** Список сообщений: владелец вешает на него свои клавиши. */
-    public readonly list = new ListViewElement();
+    /** Лента сообщений: владелец вешает на неё свои клавиши. */
+    public readonly feed = new MessageFeedElement();
     public readonly input = new InputElement();
 
     private readonly model: ConversationModel;
+    private readonly images: ImageLoader;
     private readonly clock: IClock;
+    private readonly hyperlinks: boolean;
     // Stryker disable next-line StringLiteral: конструктор сразу зовёт `sync`, начальный текст не виден
     private readonly status = new TextLabelElement("");
-    private shownLastTs: string | null = null;
+    private items: readonly MessageItem[] = [];
 
-    public constructor(model: ConversationModel, options: ConversationViewOptions, clock: IClock) {
+    public constructor(model: ConversationModel, options: ConversationViewOptions, images: ImageLoader, clock: IClock) {
         super();
         this.model = model;
+        this.images = images;
         this.clock = clock;
-        this.list.focusable = true;
-        this.addChild(this.list, { width: "fill", height: vflexFill() });
+        this.hyperlinks = options.hyperlinks;
+        this.addChild(this.feed, { width: "fill", height: vflexFill() });
         this.addChild(this.status, { width: "fill", height: vflexFit() });
         if (options.composer) {
             this.input.placeholder = "Ответить…";
             this.input.addEventListener("keydown", (event) => {
                 if (event.key === "Enter") void this.submit();
-                if (event.key === "Escape") this.list.focus();
+                if (event.key === "Escape") this.feed.focus();
             });
             this.addChild(this.input, { width: "fill", height: vflexFit() });
         }
         model.onChange(() => this.sync());
+        images.onChange(() => this.feed.markDirty());
         this.sync();
+    }
+
+    /** Ссылки сообщения под курсором. */
+    public get currentLinks(): readonly string[] {
+        const current = this.items.find(({ id }) => id === this.feed.cursorId);
+        return current === undefined ? [] : messageLinks(current.message.blocks);
     }
 
     private async submit(): Promise<void> {
@@ -54,44 +70,46 @@ export class ConversationView extends VFlexElement {
         if (await this.model.send(text)) {
             this.input.inputState.value = "";
             this.input.markDirty();
+            this.feed.scrollToEnd();
         }
     }
 
     private sync(): void {
         const { messages, loading, error } = this.model;
-        const cursor = this.list.getCursorElement()?.id;
-        this.list.clear();
-        for (const message of messages) {
-            this.list.appendRow(this.row(message), { height: "auto" });
-        }
-        const lastTs = messages.at(-1)?.ts ?? null;
-        if (lastTs !== this.shownLastTs) {
-            // Новое сообщение – лента прокручивается к нему.
-            this.list.focusLast();
-        } else if (cursor !== undefined) {
-            this.list.setCursorTo(cursor);
-        }
-        this.shownLastTs = lastTs;
-
+        const now = this.clock.now();
+        this.items = messages.map(
+            (message, index) =>
+                new MessageItem(message, placeOf(message, messages[index - 1], now), this.images, this.hyperlinks),
+        );
+        this.feed.setItems(this.items);
         this.status.setText(error ?? (loading ? "Загрузка…" : messages.length === 0 ? "Сообщений нет" : ""));
-    }
-
-    private row(message: Message): TextLabelElement {
-        const replies = message.replyCount > 0 ? `  ↳ ${message.replyCount}` : "";
-        const header = `${message.author}  ${formatTime(message.ts, this.clock.now())}${replies}`;
-        const label = new TextLabelElement(`${header}\n${message.text}\n`);
-        label.id = `message-${message.ts}`;
-        label.wrap = true;
-        for (const index of Array(header.length).keys()) {
-            label.setCharStyle(index, { style: index < message.author.length ? StyleFlags.Bold : StyleFlags.Dim });
-        }
-        return label;
     }
 }
 
-function formatTime(ts: string, now: number): string {
-    const date = new Date(Number(ts) * 1000);
-    const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    const today = date.toDateString() === new Date(now).toDateString();
-    return today ? time : `${date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" })} ${time}`;
+function placeOf(message: Message, previous: Message | undefined, now: number): MessagePlace {
+    const day = dayLabel(message.ts, now);
+    const isNewDay = previous === undefined || dayLabel(previous.ts, now) !== day;
+    return {
+        day: isNewDay ? day : null,
+        time: dateOf(message.ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+        continues:
+            !isNewDay &&
+            previous.kind === message.kind &&
+            (message.kind === "system" ||
+                (previous.author.id === message.author.id &&
+                    Number(message.ts) - Number(previous.ts) < SERIES_GAP_SECONDS)),
+        first: previous === undefined,
+    };
+}
+
+function dayLabel(ts: string, now: number): string {
+    const date = dateOf(ts);
+    const today = new Date(now);
+    if (date.toDateString() === today.toDateString()) return "Сегодня";
+    const year = date.getFullYear() === today.getFullYear() ? "" : ` ${date.getFullYear()}`;
+    return `${date.toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}${year}`;
+}
+
+function dateOf(ts: string): Date {
+    return new Date(Number(ts) * 1000);
 }

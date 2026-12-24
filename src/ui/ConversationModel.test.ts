@@ -2,13 +2,14 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import type { IDaemonClient } from "../client/DaemonClient.ts";
 import { type Events, type Message, RpcError } from "../protocol/Protocol.ts";
+import { plainText, textMessage } from "../testing/PlainText.ts";
 
 import { ConversationModel } from "./ConversationModel.ts";
 
 const REF = { channel: "C1", threadTs: null };
 
 function message(ts: string, text: string): Message {
-    return { ts, author: "ada", text, replyCount: 0 };
+    return textMessage(ts, { id: "U1", name: "ada" }, text);
 }
 
 let listener: ((event: Events["conversation.message"]) => void) | null;
@@ -60,7 +61,7 @@ test("puts new messages in order and replaces changed ones", async () => {
     listener?.({ ref: REF, message: message("1.0", "one") });
     listener?.({ ref: REF, message: message("2.0", "two, edited") });
 
-    expect(model.messages.map(({ text }) => text)).toEqual(["one", "two, edited", "ten"]);
+    expect(model.messages.map(plainText)).toEqual(["one", "two, edited", "ten"]);
     expect(changed).toHaveBeenCalledTimes(3);
 });
 
@@ -71,7 +72,7 @@ test("ignores messages of other conversations and those before the snapshot", as
     model.onChange(changed);
     listener?.({ ref: { channel: "C1", threadTs: "2.0" }, message: message("3.0", "thread") });
 
-    expect(model.messages.map(({ text }) => text)).toEqual(["two"]);
+    expect(model.messages.map(plainText)).toEqual(["two"]);
     expect(changed).not.toHaveBeenCalled();
 });
 

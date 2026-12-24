@@ -120,3 +120,36 @@ test("preparing data with a bad request fails loudly", async () => {
         'conversations.info: {"ok":false,"error":"channel_not_found"}',
     );
 });
+
+test("serves images to those who are signed in, others get the page", async () => {
+    slack.images.set("a.png", Buffer.from("content"));
+    const authorization = "Bearer xoxp-fake-ada";
+
+    const found = await fetch(slack.imageUrl("a.png"), { headers: { authorization } });
+    const missing = await fetch(slack.imageUrl("b.png"), { headers: { authorization } });
+    const stranger = await fetch(slack.imageUrl("a.png"));
+
+    expect([found.headers.get("content-type"), await found.text()]).toEqual(["image/png", "content"]);
+    expect(missing.status).toBe(404);
+    expect(stranger.headers.get("content-type")).toBe("text/html");
+});
+
+test("adds to messages and users what the emulator does not keep", async () => {
+    const ts = await slack.post("ada", "hi");
+    const other = await slack.post("ada", "plain");
+    slack.extras.set(ts, { edited: {} });
+    slack.avatars.set("ada", "https://a/1");
+    const headers = { authorization: "Bearer xoxp-fake-ada", "content-type": "application/json" };
+    const ask = async (method: string, body: object): Promise<unknown> =>
+        (await fetch(`${slack.apiUrl}${method}`, { method: "POST", headers, body: JSON.stringify(body) })).json();
+    const { user_id: user } = await slack.call("ada", "auth.test", {});
+    const { user_id: grace } = await slack.call("grace", "auth.test", {});
+
+    expect(await ask("conversations.history", { channel: slack.general })).toMatchObject({
+        messages: [{ ts: other }, { ts, text: "hi", edited: {} }],
+    });
+    expect(await ask("users.info", { user })).toMatchObject({ user: { profile: { image_72: "https://a/1" } } });
+    expect(await ask("users.info", { user: grace })).not.toMatchObject({
+        user: { profile: { image_72: "https://a/1" } },
+    });
+});

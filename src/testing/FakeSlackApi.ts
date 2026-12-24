@@ -1,10 +1,14 @@
-import type { ISlackApi, SlackCredentials, SlackIdentity, SlackMessage } from "../daemon/slack/SlackApi.ts";
+import type { ISlackApi, SlackCredentials, SlackIdentity, SlackMessage, SlackUser } from "../daemon/slack/SlackApi.ts";
 import { RpcError } from "../protocol/Protocol.ts";
 
 /** Slack в памяти: один канал `C01`, имена пользователей и флаг «токен не принят». */
 export class FakeSlackApi implements ISlackApi {
     public readonly messages: SlackMessage[] = [];
     public readonly users = new Map<string, string>();
+    /** Адреса аватаров по id пользователя. */
+    public readonly avatars = new Map<string, string>();
+    /** Содержимое картинок по адресу. Других демон скачать не может. */
+    public readonly images = new Map<string, Buffer>();
     /** Каждый запрос отвечает как Slack с недействительным токеном. */
     public rejectsToken = false;
     /** Код ошибки, которой отвечает каждый запрос. */
@@ -13,7 +17,7 @@ export class FakeSlackApi implements ISlackApi {
 
     public async authTest(): Promise<SlackIdentity> {
         this.check();
-        return { team: "Test Team", user: "ada" };
+        return { team: "Test Team", user: "ada", userId: "U1" };
     }
 
     public async history(): Promise<SlackMessage[]> {
@@ -36,9 +40,20 @@ export class FakeSlackApi implements ISlackApi {
         return this.add("U1", text, threadTs);
     }
 
-    public async userName(_credentials: SlackCredentials, user: string): Promise<string> {
+    public async user(_credentials: SlackCredentials, user: string): Promise<SlackUser> {
         this.check();
-        return this.users.get(user) ?? user;
+        return { name: this.users.get(user) ?? user, avatar: this.avatars.get(user) ?? null };
+    }
+
+    public canDownload(url: string): boolean {
+        return this.images.has(url);
+    }
+
+    public async download(_credentials: SlackCredentials, url: string): Promise<Buffer> {
+        this.check();
+        const image = this.images.get(url);
+        if (image === undefined) throw new RpcError("image_failed", "Картинка не загрузилась");
+        return image;
     }
 
     public async channelName(): Promise<string> {

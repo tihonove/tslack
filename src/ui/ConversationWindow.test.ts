@@ -1,4 +1,5 @@
 import { expectScreen, screen } from "@tuidom/testing/expectScreen";
+import sharp from "sharp";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { DaemonClient } from "../client/DaemonClient.ts";
@@ -45,25 +46,25 @@ test("shows the title, the conversation, the composer and the hints", async () =
         host.backend,
         screen`
              #general
-            grace  14.11 22:13
-            Deploy is stuck
+            ── 14 ноября ───────────────────────────────────────────────
 
-
+             G   grace  22:13
+                 Deploy is stuck
 
 
 
 
 
             Ответить…
-             Tab – лента/ответ · Enter – отправить · r – обновить · q –
+             Tab – лента/ответ · Enter – отправить · y – скопировать ссы
         `,
     );
-    expect(host.app?.focusManager?.activeElement?.constructor.name).toBe("ListViewElement");
+    expect(host.app?.focusManager?.activeElement?.constructor.name).toBe("MessageFeedElement");
     host.backend.sendKey("q");
     await closed;
 });
 
-test("Tab goes to the composer, Escape back to the list; q there is a letter", async () => {
+test("Tab goes to the composer, Escape back to the feed; q there is a letter", async () => {
     daemon.slack.add("U2", "root", null);
     const closed = run(true);
     await shows("#general › тред");
@@ -79,7 +80,7 @@ test("Tab goes to the composer, Escape back to the list; q there is a letter", a
     await closed;
 });
 
-test("Tab also leads back to the list, and a sent reply leaves the composer empty", async () => {
+test("Tab also leads back to the feed, and a sent reply leaves the composer empty", async () => {
     const closed = run();
     await shows("Сообщений нет");
 
@@ -121,6 +122,24 @@ test("r reads the conversation again", async () => {
     host.backend.sendKey("r");
 
     await shows("from the web client");
+    host.backend.sendKey("q");
+    await closed;
+});
+
+test("y copies the links of the message under the cursor and says so until the next key", async () => {
+    daemon.slack.add("U2", "no links", null);
+    daemon.slack.add("U2", "<https://example.com/1|one> <https://example.com/2|two>", null);
+    const closed = run();
+    await shows("one two");
+
+    host.backend.sendKey("y");
+    await shows("Скопировано: https://example.com/1 https://example.com/2");
+    host.backend.sendKey("ArrowUp");
+    await shows("Tab – лента/ответ");
+    host.backend.sendKey("y");
+    await shows("В сообщении нет ссылок");
+
+    expect(host.copied).toEqual(["https://example.com/1\nhttps://example.com/2"]);
     host.backend.sendKey("q");
     await closed;
 });
@@ -181,7 +200,11 @@ test("an expired session is shown in the window", async () => {
 
 test("in a real terminal the window takes the whole screen and gives it back", async () => {
     const terminal = new TestTerminal({ tty: true });
-    const closed = new ConversationWindow(new TerminalWindowHost(terminal), daemon.clock).run(client, LINK, false);
+    const closed = new ConversationWindow(new TerminalWindowHost(terminal, { isKitty: () => false }), daemon.clock).run(
+        client,
+        LINK,
+        false,
+    );
     await vi.waitFor(() => expect(terminal.output).toContain("general"));
 
     terminal.type("q");
@@ -191,12 +214,56 @@ test("in a real terminal the window takes the whole screen and gives it back", a
     expect(terminal.output).toContain("\x1b[?1049l");
 });
 
+test("in kitty links and pictures go to the terminal, r sends pictures again, closing removes them", async () => {
+    const picture = sharp({ create: { width: 40, height: 40, channels: 3, background: "#ff0000" } });
+    daemon.slack.images.set("https://files.slack.com/1", await picture.png().toBuffer());
+    daemon.slack.messages.push({
+        ts: "1700000000.0",
+        user: "U1",
+        text: "<https://example.com/1|x>",
+        files: [{ name: "a", thumb_360: "https://files.slack.com/1", thumb_360_w: 40, thumb_360_h: 40 }],
+    });
+    const terminal = new TestTerminal({ tty: true });
+    const probe = { isKitty: () => true };
+    const closed = new ConversationWindow(new TerminalWindowHost(terminal, probe), daemon.clock).run(
+        client,
+        LINK,
+        false,
+    );
+    const sent = (): string[] =>
+        [...terminal.output.matchAll(/_Ga=T,U=1,f=100,q=2,i=(\d+),c=4,r=2,/g)].map(([, id]) => String(id));
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await vi.waitFor(() => expect(terminal.output).toContain("\u{10EEEE}\u0305\u0305"));
+    expect(terminal.output).toContain(";https://example.com/1\x1b\\x\x1b]8;;\x1b\\");
+
+    terminal.type("y");
+    await vi.waitFor(() => expect(terminal.output).toContain(`]52;c;${btoa("https://example.com/1")}\x07`));
+    terminal.type("r");
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    // Окно спрятали, картинка пришла, окно показали: tmux её не передал.
+    terminal.type("\x1b[O");
+    terminal.type("r");
+    await vi.waitFor(() => expect(sent()).toHaveLength(3));
+    terminal.type("\x1b[I");
+    await vi.waitFor(() => expect(sent()).toHaveLength(4));
+    terminal.type("q");
+    await closed;
+
+    const removed = [...terminal.output.matchAll(/_Ga=d,d=I,q=2,i=(\d+)/g)].map(([, id]) => String(id));
+    expect(removed).toEqual(sent());
+    expect(new Set(removed).size).toBe(4);
+});
+
 test.each(["stdin", "stdout"] as const)("refuses to run without a terminal on %s", async (stream) => {
     const terminal = new TestTerminal({ tty: true });
     terminal[stream].isTTY = false;
 
     await expect(
-        new ConversationWindow(new TerminalWindowHost(terminal), daemon.clock).run(client, LINK, false),
+        new ConversationWindow(new TerminalWindowHost(terminal, { isKitty: () => false }), daemon.clock).run(
+            client,
+            LINK,
+            false,
+        ),
     ).rejects.toMatchObject({ code: "no_terminal", message: "Окну нужен терминал" });
     expect(terminal.output).toBe("");
 });
