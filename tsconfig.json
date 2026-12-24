@@ -12,5 +12,5 @@
         "skipLibCheck": true,
         "types": ["node"]
     },
-    "include": ["src", "dev"]
+    "include": ["src", "dev", "e2e", "live", "scripts", "*.config.ts"]
 }

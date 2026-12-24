@@ -12,12 +12,23 @@
         "tslack": "bin/tslack"
     },
     "scripts": {
+        "check": "npm run static && npm run test:coverage && npm run test:e2e",
+        "static": "npm run format:check && npm run typecheck && npm run lint",
         "typecheck": "tsc --noEmit",
-        "test": "vitest run",
+        "lint": "eslint .",
+        "lint:fix": "eslint . --fix",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
+        "test": "vitest run",
+        "test:coverage": "vitest run --coverage",
+        "test:e2e": "vitest run --config vitest.e2e.config.ts",
+        "test:mutation": "node scripts/Mutation.ts",
+        "test:live": "vitest run --config vitest.live.config.ts",
         "fake-slack": "node dev/FakeSlack.ts",
-        "fake": "TSLACK_HOME=.home/fake TSLACK_SLACK_URL=http://localhost:4310/api/ TSLACK_SLACK_TOKEN=xoxp-fake-ada TSLACK_SLACK_WEB_URL=http://127.0.0.1:4311/client node src/cli/Main.ts"
+        "fake": "sh dev/fake.sh src/cli/Main.ts",
+        "fake:inspect": "sh dev/fake.sh dev/Inspect.ts",
+        "inspect": "node dev/Inspect.ts",
+        "inspector": "node dev/Inspector.ts"
     },
     "dependencies": {
         "@slack/web-api": "^8.10.0",
@@ -26,12 +37,25 @@
         "@tuidom/terminal-backend": "0.47.0"
     },
     "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@stryker-mutator/core": "^10.2.0",
+        "@stryker-mutator/vitest-runner": "^10.2.0",
         "@tuidom/headless-backend": "0.47.0",
+        "@tuidom/inspector": "0.47.0",
         "@tuidom/testing": "0.47.0",
         "@types/node": "^26.6.12",
+        "@types/ws": "^8.18.2",
+        "@vitest/coverage-v8": "^5.1.2",
+        "@xterm/headless": "^6.0.0",
         "emulate": "^0.15.0",
+        "eslint": "^10.17.0",
+        "eslint-config-prettier": "^10.2.0",
+        "eslint-plugin-simple-import-sort": "^14.0.0",
+        "node-pty": "^1.1.0",
         "prettier": "^3.10.3",
-        "typescript": "^7.1.2",
-        "vitest": "^5.1.2"
+        "typescript": "~6.0",
+        "typescript-eslint": "^8.77.0",
+        "vitest": "^5.1.2",
+        "ws": "^8.23.4"
     }
 }

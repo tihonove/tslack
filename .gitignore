@@ -3,3 +3,6 @@ dist/
 coverage/
 .home/
 .live/
+reports/
+.stryker-tmp/
+.claude/worktrees/
