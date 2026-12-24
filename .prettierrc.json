@@ -1,0 +1,10 @@
+{
+    "semi": true,
+    "singleQuote": false,
+    "tabWidth": 4,
+    "trailingComma": "all",
+    "printWidth": 120,
+    "arrowParens": "always",
+    "endOfLine": "lf",
+    "overrides": [{ "files": ["*.md", "*.yaml", "*.yml"], "options": { "tabWidth": 2, "proseWrap": "preserve" } }]
+}
