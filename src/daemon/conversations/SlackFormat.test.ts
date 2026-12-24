@@ -28,7 +28,17 @@ test.each([
 test.each([
     ["#general", false],
     ["https://example.com/somewhere", false],
+    ["https://example.com/files/C0123ABC", false],
     ["C0123ABC", true],
+    ["https://team.slack.com/archives", false],
+    ["https://app.slack.com/client/T01", false],
+    ["xC0123ABC", false],
+    ["C0123ABCx", false],
+    ["https://team.slack.com/archives/C0123ABC/p123", true],
+    ["https://team.slack.com/archives/C0123ABC/xp1700000000000100", true],
+    ["https://team.slack.com/archives/C0123ABC/p1700000000000100x", true],
+    ["https://app.slack.com/client/T01/C0123ABC/thread", true],
+    ["https://app.slack.com/client/T01/C0123ABC/canvas/C0123ABC-1700000000.000100", true],
     ["https://team.slack.com/archives/C0123ABC", true],
 ])("parseTarget(%s, thread=%s) rejects the target", (target, thread) => {
     expect(() => parseTarget(target, thread)).toThrow(expect.objectContaining({ code: "bad_target" }));
@@ -44,4 +54,10 @@ test("plainText unwraps Slack markup", () => {
         "@ada and @grace, see #general and the doc (https://example.com) or https://example.com/raw " +
             "@here @oncall 1 < 2 && 3 > 2",
     );
+});
+
+test("plainText falls back to ids and special names when there is no label", () => {
+    const text = "<@U1> <#C1> <!channel> <https://example.com|https://example.com> <mailto:a@b.c|a@b.c> &amp;lt;";
+
+    expect(plainText(text, new Map())).toBe("@U1 #C1 @channel https://example.com a@b.c (mailto:a@b.c) &lt;");
 });

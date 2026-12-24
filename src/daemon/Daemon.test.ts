@@ -18,7 +18,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await daemon.stop();
+    await daemon[Symbol.asyncDispose]();
 });
 
 test("login takes the session from the browser and keeps it in a private file", async () => {
@@ -103,9 +103,9 @@ test("a reply sent from one window reaches another window with the same thread",
     });
     expect(sent).toEqual({ ts: "1700000002.000100", author: "ada", text: "Fixed", replyCount: 0 });
     expect(await received).toEqual({ ref: { channel: "C01", threadTs: "1700000000.000100" }, message: sent });
-    expect(daemon.logLines.join("\n")).toMatch(/#1 conversation\.send ok \d+ms/);
-    expect(daemon.logLines.join("\n")).toContain("event conversation.message → #1 #2");
-    expect(daemon.logLines.join("\n")).not.toMatch(/Fixed|Deploy is stuck/);
+    expect(daemon.log).toMatch(/#1 conversation\.send ok \d+ms/);
+    expect(daemon.log).toContain("event conversation.message → #1 #2");
+    expect(daemon.log).not.toMatch(/Fixed|Deploy is stuck/);
 });
 
 test("a token rejected by Slack marks the session expired and never reaches the log", async () => {
@@ -124,6 +124,6 @@ test("a token rejected by Slack marks the session expired and never reaches the 
     await expect(client.call("conversation.open", { target: "C01", thread: false })).rejects.toMatchObject({
         code: "not_signed_in",
     });
-    expect(daemon.logLines.join("\n")).toContain("auth_expired");
-    expect(daemon.logLines.join("\n")).not.toMatch(/xoxc-secret-token|xoxd-secret-cookie/);
+    expect(daemon.log).toContain("auth_expired");
+    expect(daemon.log).not.toMatch(/xoxc-secret-token|xoxd-secret-cookie/);
 });
