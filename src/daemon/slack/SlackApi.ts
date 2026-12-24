@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { LogLevel, SlackError, WebAPIPlatformError, WebClient } from "@slack/web-api";
 
 import { ClockDIToken, type IClock } from "../../common/Clock.ts";
@@ -54,7 +56,7 @@ export class SlackWebApi implements ISlackApi {
     private readonly config: DaemonConfig;
     private readonly log: Log;
     private readonly clock: IClock;
-    private cached: { readonly token: string; readonly client: WebClient } | null = null;
+    private cached: { readonly credentials: SlackCredentials; readonly client: WebClient } | null = null;
 
     public constructor(config: DaemonConfig, log: Log, clock: IClock) {
         this.config = config;
@@ -115,7 +117,8 @@ export class SlackWebApi implements ISlackApi {
     }
 
     private client(credentials: SlackCredentials): WebClient {
-        if (this.cached?.token !== credentials.token) {
+        // При повторном входе токен часто прежний, меняется только кука.
+        if (this.cached === null || !isDeepStrictEqual(this.cached.credentials, credentials)) {
             const client = new WebClient(credentials.token, {
                 slackApiUrl: this.config.slackApiUrl,
                 headers: {
@@ -125,7 +128,7 @@ export class SlackWebApi implements ISlackApi {
                 logLevel: LogLevel.ERROR,
                 retryConfig: { retries: 2 },
             });
-            this.cached = { token: credentials.token, client };
+            this.cached = { credentials, client };
         }
         return this.cached.client;
     }

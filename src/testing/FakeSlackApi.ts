@@ -1,5 +1,5 @@
-import { RpcError } from "../protocol/Protocol.ts";
 import type { ISlackApi, SlackCredentials, SlackIdentity, SlackMessage } from "../daemon/slack/SlackApi.ts";
+import { RpcError } from "../protocol/Protocol.ts";
 
 /** Slack в памяти: один канал `C01`, имена пользователей и флаг «токен не принят». */
 export class FakeSlackApi implements ISlackApi {
@@ -7,6 +7,8 @@ export class FakeSlackApi implements ISlackApi {
     public readonly users = new Map<string, string>();
     /** Каждый запрос отвечает как Slack с недействительным токеном. */
     public rejectsToken = false;
+    /** Код ошибки, которой отвечает каждый запрос. */
+    public failure: string | null = null;
     private clock = 1700000000;
 
     public async authTest(): Promise<SlackIdentity> {
@@ -57,5 +59,6 @@ export class FakeSlackApi implements ISlackApi {
 
     private check(): void {
         if (this.rejectsToken) throw new RpcError("auth_expired", "Сессия Slack недействительна");
+        if (this.failure !== null) throw new RpcError(this.failure, "Сбой Slack");
     }
 }
