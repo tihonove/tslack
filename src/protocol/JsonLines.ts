@@ -9,6 +9,7 @@ export class JsonLines {
 
     public constructor(socket: Socket, onFrame: (frame: Frame) => void) {
         this.socket = socket;
+        // Stryker disable next-line StringLiteral: пустая кодировка для Node – тоже utf8
         socket.setEncoding("utf8");
         socket.on("data", (chunk: string) => {
             this.buffer += chunk;
@@ -16,10 +17,8 @@ export class JsonLines {
             while (end !== -1) {
                 const line = this.buffer.slice(0, end);
                 this.buffer = this.buffer.slice(end + 1);
-                let frame: Frame;
-                try {
-                    frame = JSON.parse(line) as Frame;
-                } catch {
+                const frame = parseFrame(line);
+                if (frame === null) {
                     socket.destroy();
                     return;
                 }
@@ -33,5 +32,15 @@ export class JsonLines {
         if (this.socket.writable) {
             this.socket.write(JSON.stringify(frame) + "\n");
         }
+    }
+}
+
+/** `null` – строка не похожа на кадр: на другом конце не наш протокол. */
+function parseFrame(line: string): Frame | null {
+    try {
+        const value: unknown = JSON.parse(line);
+        return typeof value === "object" ? (value as Frame | null) : null;
+    } catch {
+        return null;
     }
 }
